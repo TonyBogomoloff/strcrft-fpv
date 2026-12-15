@@ -1,0 +1,15 @@
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vscode/
+Content/Imported/
+*.sln
+*.suo
+__pycache__/
+*.pyc
+Content/Environment/Terrain/
+Content/Environment/Sky/
+
+Build/Linux/FileOpenOrder/
+Content/Developers/

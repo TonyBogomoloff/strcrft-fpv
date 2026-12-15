@@ -1,0 +1,59 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "SCMarine.generated.h"
+class UCameraComponent;
+class UStaticMeshComponent;
+UCLASS()
+class STARCRAFTPOV_API ASCMarine : public ACharacter
+{
+ GENERATED_BODY()
+public:
+ ASCMarine();
+ virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
+ virtual float TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer) override;
+ float GetHealth() const { return Health; }
+ int32 GetAmmo() const { return Ammo; }
+ int32 GetReserveAmmo() const { return ReserveAmmo; }
+ bool IsReloading() const { return bReloading; }
+ int32 GetKills() const { return Kills; }
+ float GetStimTimeRemaining() const;
+ float GetStimCooldownRemaining() const;
+ void ActivateStim();
+ void AddKill() { ++Kills; }
+protected:
+ virtual void BeginPlay() override;
+ virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+private:
+ UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
+ UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Gun;
+ float Health = 100.f;
+ int32 Ammo = 30;
+ int32 ReserveAmmo = 900;
+ int32 Kills = 0;
+ bool bReloading = false;
+ bool bDead = false;
+ bool bSprinting = false;
+ bool bStimActive = false;
+ double StimEndsAt = 0.0;
+ double StimReadyAt = 0.0;
+ FTimerHandle StimTimer;
+ FTimerHandle FireTimer;
+ FTimerHandle ReloadTimer;
+ bool CanAct() const;
+ void Forward(float Value);
+ void Right(float Value);
+ void Turn(float Value);
+ void Look(float Value);
+ void StartJump();
+ void UpdateMovementSpeed();
+ void RefreshFireRate();
+ void FinishStim();
+ void StartSprint();
+ void StopSprint();
+ void StartFire();
+ void StopFire();
+ void Fire();
+ void Reload();
+ void FinishReload();
+};

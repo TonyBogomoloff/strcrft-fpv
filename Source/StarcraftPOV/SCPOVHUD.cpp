@@ -1,0 +1,90 @@
+#include "SCPOVHUD.h"
+#include "SCPOVGameMode.h"
+#include "SCMarine.h"
+#include "SCFirebat.h"
+#include "EngineUtils.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "Kismet/GameplayStatics.h"
+#include "GameFramework/PlayerController.h"
+void ASCPOVHUD::DrawHUD()
+{
+ Super::DrawHUD();
+ if(!Canvas || !GEngine) return;
+ ASCPOVGameMode* GM=Cast<ASCPOVGameMode>(UGameplayStatics::GetGameMode(this));
+ ASCMarine* Marine=Cast<ASCMarine>(GetOwningPawn());
+ if(!GM) return;
+ const float W=Canvas->ClipX,H=Canvas->ClipY;
+ const float UI=FMath::Clamp(FMath::Min(W/1280.f,H/720.f),.65f,2.f);
+ const float Margin=20.f*UI;
+ const FLinearColor Cyan(.35f,.86f,1.f), White(.94f,.96f,.98f), Muted(.70f,.77f,.82f);
+ const FLinearColor Panel(.018f,.028f,.04f,.84f);
+ UFont* Font=GEngine->GetLargeFont();
+ float GlyphW=0.f,GlyphH=0.f;
+ GetTextSize(TEXT("Ag"),GlyphW,GlyphH,Font,1.f);
+ // Request actual pixel height rather than assuming a particular engine font size.
+ auto FontScale=[&](float Pixels) { return FMath::Max(12.f,Pixels*UI)/FMath::Max(1.f,GlyphH); };
+ auto Label=[&](const FString& Text,float X,float Y,FLinearColor Color,float Pixels=18.f)
+ {
+  const float Scale=FontScale(Pixels);
+  DrawText(Text,FLinearColor(0,0,0,.8f),X+1,Y+1,Font,Scale,false);
+  DrawText(Text,Color,X,Y,Font,Scale,false);
+ };
+ auto CenterLabel=[&](const FString& Text,float Y,FLinearColor Color,float Pixels)
+ {
+  float TextW=0.f,TextH=0.f;
+  GetTextSize(Text,TextW,TextH,Font,FontScale(Pixels));
+  Label(Text,(W-TextW)*.5f,Y,Color,Pixels);
+ };
+ const int32 Seconds=FMath::Max(0,FMath::CeilToInt(GM->GetTimeRemaining()));
+ DrawRect(Panel,Margin,Margin,440.f*UI,103.f*UI);
+ DrawRect(Cyan,Margin,Margin,3.f*UI,103.f*UI);
+ Label(TEXT("OUTPOST // LAST STAND"),Margin+15.f*UI,Margin+10.f*UI,Cyan,20.f);
+ Label(FString::Printf(TEXT("EVAC  %02d:%02d    KILLS  %d"),Seconds/60,Seconds%60,GM->GetKills()),Margin+15.f*UI,Margin+40.f*UI,White,21.f);
+ const FString Objective=GM->GetRoundState()==1 ? TEXT("REACH THE BLUE EXTRACTION PAD") : Seconds==0 ? TEXT("DROPSHIP INBOUND - KEEP PAD CLEAR") : TEXT("HOLD UNTIL EVACUATION");
+ Label(Objective,Margin+15.f*UI,Margin+76.f*UI,Cyan,15.f);
+ int32 Allies=0;
+ for(TActorIterator<ASCFirebat> It(GetWorld());It;++It) if(It->GetHealth()>0) ++Allies;
+ const float SquadX=W-Margin-250.f*UI;
+ DrawRect(Panel,SquadX,Margin,250.f*UI,65.f*UI);
+ Label(FString::Printf(TEXT("FIREBATS  %d / 2"),Allies),SquadX+14.f*UI,Margin+10.f*UI,White,18.f);
+ Label(TEXT("BUNKER // WEST"),SquadX+14.f*UI,Margin+38.f*UI,Muted,15.f);
+ if(Marine)
+ {
+  const float BottomY=H-140.f*UI;
+  DrawRect(Panel,Margin,BottomY,300.f*UI,95.f*UI);
+  const FLinearColor HealthColor=Marine->GetHealth()<30.f?FLinearColor(1,.25f,.18f):Cyan;
+  Label(FString::Printf(TEXT("HEALTH  %03d"),FMath::RoundToInt(Marine->GetHealth())),Margin+15.f*UI,BottomY+10.f*UI,HealthColor,21.f);
+  DrawRect(FLinearColor(.12f,.16f,.19f,1.f),Margin+15.f*UI,BottomY+40.f*UI,270.f*UI,5.f*UI);
+  DrawRect(HealthColor,Margin+15.f*UI,BottomY+40.f*UI,270.f*UI*FMath::Clamp(Marine->GetHealth()/100.f,0.f,1.f),5.f*UI);
+  Label(Marine->IsReloading()?TEXT("AMMO  RELOADING..."):FString::Printf(TEXT("AMMO  %02d / %03d"),Marine->GetAmmo(),Marine->GetReserveAmmo()),Margin+15.f*UI,BottomY+58.f*UI,White,22.f);
+  const float StimX=Margin+314.f*UI;
+  DrawRect(Panel,StimX,BottomY,270.f*UI,95.f*UI);
+  const float Stim=Marine->GetStimTimeRemaining(), Cooldown=Marine->GetStimCooldownRemaining();
+  const FString StimText=Stim>0?FString::Printf(TEXT("STIM ACTIVE  %.1fs"),Stim):Cooldown>0?FString::Printf(TEXT("STIM COOLDOWN  %.0fs"),Cooldown):TEXT("[F] STIM READY");
+  Label(StimText,StimX+15.f*UI,BottomY+12.f*UI,Stim>0?FLinearColor(1,.58f,.12f):Cyan,19.f);
+  Label(Stim>0?TEXT("SPEED + FIRE RATE BOOST"):TEXT("8s BOOST  /  COST 10 HP"),StimX+15.f*UI,BottomY+57.f*UI,Muted,15.f);
+ }
+ // Dedicated footer is below both status panels, with a safe bottom margin.
+ const float FooterY=H-32.f*UI;
+ DrawRect(FLinearColor(.01f,.018f,.025f,.75f),Margin,FooterY-3.f*UI,W-Margin*2.f,28.f*UI);
+ CenterLabel(TEXT("WASD MOVE   MOUSE FIRE   R RELOAD   F STIM   SHIFT SPRINT   SPACE JUMP"),FooterY,Muted,14.f);
+ if(GM->IsRoundActive())
+ {
+  const float Arm=12.f*UI,Gap=4.f*UI;
+  DrawLine(W/2-Arm,H/2,W/2-Gap,H/2,Cyan,1.5f); DrawLine(W/2+Gap,H/2,W/2+Arm,H/2,Cyan,1.5f);
+  DrawLine(W/2,H/2-Arm,W/2,H/2-Gap,Cyan,1.5f); DrawLine(W/2,H/2+Gap,W/2,H/2+Arm,Cyan,1.5f);
+  if(GM->GetRoundState()==1 && Marine)
+  {
+   const int32 Distance=FMath::RoundToInt(FVector::Dist2D(Marine->GetActorLocation(),GM->GetExtractionLocation())/100.f);
+   CenterLabel(FString::Printf(TEXT("EXTRACTION  %dm  // EAST PAD"),Distance),H*.25f,Cyan,22.f);
+  }
+ }
+ else
+ {
+  DrawRect(FLinearColor(.015f,.02f,.03f,.92f),0,H*.34f,W,H*.32f);
+  CenterLabel(GM->GetRoundState()==2?TEXT("EXTRACTION COMPLETE"):TEXT("MARINE DOWN"),H*.39f,GM->GetRoundState()==2?Cyan:FLinearColor(1,.25f,.2f),34.f);
+  CenterLabel(FString::Printf(TEXT("%d HOSTILES ELIMINATED"),GM->GetKills()),H*.48f,White,22.f);
+  CenterLabel(TEXT("PRESS ENTER TO REDEPLOY"),H*.56f,Cyan,20.f);
+ }
+}

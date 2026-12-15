@@ -1,0 +1,13 @@
+diff --git a/bl_graphics_draw.py b/bl_graphics_draw.py
+index 1241b2a..5625dba 100644
+--- a/bl_graphics_draw.py
++++ b/bl_graphics_draw.py
+@@ -57,7 +57,7 @@ def get_transformed_coords(coords, matrix):
+     return new_coords
+ 
+ 
+-uni_polyline_shader = gpu.shader.from_builtin(POLYLINE_SHADER_ID)
++uni_polyline_shader = None if bpy.app.background else gpu.shader.from_builtin(POLYLINE_SHADER_ID)
+ 
+ 
+ def batch_uni_polyline(coords, indices, color, line_width=0.35):

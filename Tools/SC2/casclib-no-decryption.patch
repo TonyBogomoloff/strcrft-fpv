@@ -1,0 +1,13 @@
+diff --git a/src/CascReadFile.cpp b/src/CascReadFile.cpp
+index d8b82b1..9d58cb7 100644
+--- a/src/CascReadFile.cpp
++++ b/src/CascReadFile.cpp
+@@ -672,7 +672,7 @@ static DWORD DecodeFileFrame(
+                     return ERROR_NOT_ENOUGH_MEMORY;
+ 
+                 // Decrypt the stream to the work buffer
+-                dwErrCode = CascDecrypt(hs, pbWorkBuffer, &cbWorkBuffer, pbEncoded + 1, cbEncoded - 1, FrameIndex);
++                dwErrCode = ERROR_NOT_SUPPORTED; // SC2 library: never decrypt encrypted blocks
+                 if(dwErrCode != ERROR_SUCCESS)
+                 {
+                     bWorkComplete = true;

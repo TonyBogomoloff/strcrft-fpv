@@ -17,6 +17,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/PointLight.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/StaticMesh.h"
@@ -66,6 +67,7 @@ AActor* ASCPOVGameMode::AddBlock(const FVector& Position, const FVector& Scale, 
  if(bSphere) if(UMaterialInterface* Rock=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_Rock.M_Rock"))) Mesh->SetMaterial(0,Rock);
  Mesh->SetCollisionEnabled(bCollision ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
  Mesh->SetCollisionResponseToAllChannels(ECR_Block);
+ Mesh->SetCastShadow(true);
  Mesh->RegisterComponent();
  Actor->SetActorLocationAndRotation(Position, Rotation);
  Actor->SetActorScale3D(Scale);
@@ -103,6 +105,8 @@ void ASCPOVGameMode::BuildOutpost()
   // SC2 building pivot Z=0 is the ground plane; negative vertices are buried foundations.
   Visual->SetRelativeLocation(FVector(-Bounds.Origin.X*Scale,-Bounds.Origin.Y*Scale,-CollisionHalf.Z));
   Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+  Visual->SetCastShadow(true);
+  Visual->bCastDynamicShadow=true;
   Visual->RegisterComponent();
   const FString AnimationPath=FString::Printf(TEXT("/Game/Imported/SC2/%s/Stand.Stand"),Unit);
   if(UAnimationAsset* Idle=LoadObject<UAnimationAsset>(nullptr,*AnimationPath)) Visual->PlayAnimation(Idle,true);
@@ -163,21 +167,38 @@ void ASCPOVGameMode::BuildOutpost()
   AddBlock(FVector(2200+Side*450.f,0,28),FVector(.18f,11,.25f),FRotator::ZeroRotator);
  }
  UMaterialInterface* OriginalSky=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_SC2Sky.M_SC2Sky"));
- // Neutral high daylight and continuously captured sky keep original assets readable.
- ADirectionalLight* Sun=GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,3000),FRotator(-42,-40,0));
+ // Low warm sunlight reveals silhouettes; restrained sky fill preserves ground shadows.
+ ADirectionalLight* Sun=GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,3000),FRotator::ZeroRotator);
  if(Sun)
  {
+  // ADirectionalLight has a rotated root by default; set the final world rotation explicitly.
   UDirectionalLightComponent* Light=CastChecked<UDirectionalLightComponent>(Sun->GetLightComponent());
   Light->SetMobility(EComponentMobility::Movable);
-  Light->SetIntensity(3.2f);
-  Light->SetLightColor(FLinearColor(.98f,.97f,1.f));
+  Sun->SetActorRotation(FRotator(-32,-35,0));
+  Light->SetIntensity(2.6f);
+  Light->SetLightColor(FLinearColor(1.f,.88f,.72f));
   Light->SetAtmosphereSunLight(OriginalSky==nullptr);
   Light->SetLightSourceAngle(.75f);
   Light->SetCastShadows(true);
-  Light->SetDynamicShadowDistanceMovableLight(9000.f);
-  Light->SetDynamicShadowCascades(3);
-  Light->SetShadowBias(.35f);
-  Light->SetShadowSlopeBias(.4f);
+  Light->SetDynamicShadowDistanceMovableLight(14000.f);
+  Light->SetDynamicShadowCascades(4);
+  Light->SetCascadeDistributionExponent(2.5f);
+  Light->ContactShadowLength=.08f;
+  Light->SetShadowBias(.2f);
+  Light->SetShadowSlopeBias(.3f);
+ }
+ for(TActorIterator<ADirectionalLight> It(GetWorld());It;++It)
+ {
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_LIGHT name=%s rotation=%s intensity=%.2f"),*It->GetName(),*It->GetActorRotation().ToString(),It->GetLightComponent()->Intensity);
+ }
+ APostProcessVolume* Grading=GetWorld()->SpawnActor<APostProcessVolume>();
+ if(Grading)
+ {
+  Grading->bUnbound=true;
+  Grading->Settings.bOverride_AmbientOcclusionIntensity=true;
+  Grading->Settings.AmbientOcclusionIntensity=.8f;
+  Grading->Settings.bOverride_AmbientOcclusionRadius=true;
+  Grading->Settings.AmbientOcclusionRadius=120.f;
  }
  AActor* Atmosphere=OriginalSky ? nullptr : GetWorld()->SpawnActor<AActor>();
  if(Atmosphere)
@@ -242,10 +263,12 @@ void ASCPOVGameMode::BuildOutpost()
  if(Sky)
  {
   Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-  Sky->GetLightComponent()->SetIntensity(1.f);
+  Sky->GetLightComponent()->SetIntensity(.75f);
   Sky->GetLightComponent()->SetLightColor(FLinearColor(.93f,.96f,1.f));
   Sky->GetLightComponent()->SetLowerHemisphereColor(FLinearColor(.12f,.14f,.18f));
-  Sky->GetLightComponent()->SetRealTimeCapture(true);
+  // The original sky dome is 1 km away; include it in the ambient capture.
+  Sky->GetLightComponent()->SkyDistanceThreshold=50000.f;
+  Sky->GetLightComponent()->SetRealTimeCapture(false);
   Sky->GetLightComponent()->RecaptureSky();
  }
  for(int32 Side=-1;Side<=1;Side+=2)
@@ -338,6 +361,8 @@ void ASCPOVGameMode::Tick(float DeltaSeconds)
     Visual->SetRelativeScale3D(FVector(Scale));
     Visual->SetRelativeLocation(-Bounds.Origin*Scale);
     Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Visual->SetCastShadow(true);
+    Visual->bCastDynamicShadow=true;
     Visual->RegisterComponent();
     if(UAnimationAsset* Idle=LoadObject<UAnimationAsset>(nullptr,TEXT("/Game/Imported/SC2/Medivac/Stand.Stand"))) Visual->PlayAnimation(Idle,true);
     bOriginalDropship=true;

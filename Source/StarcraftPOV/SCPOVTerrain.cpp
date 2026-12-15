@@ -67,7 +67,17 @@ void ASCPOVTerrain::BuildTerrain()
   Normals.Add(FVector(-Dx,-Dy,1).GetSafeNormal());
   Tangents.Add(FProcMeshTangent(FVector(1,0,Dx).GetSafeNormal(),false));
   UV.Add(FVector2D(X/600.f,Y/600.f));
-  Colors.Add(FLinearColor(FMath::Clamp((.97f-static_cast<float>(Normals.Last().Z))*6.f,0.f,1.f),1.f,1.f,1.f));
+  const float SlopeRock=FMath::Clamp((.97f-static_cast<float>(Normals.Last().Z))*6.f,0.f,1.f);
+  // Broad exposed-rock patches break up the repeating dirt even on gentle ground.
+  // Two world-space noise scales soften their edges without changing the surface.
+  const FVector2D WorldXY(X,Y);
+  const float BroadPatch=FMath::PerlinNoise2D(WorldXY*.00065f+FVector2D(38.1f,72.7f));
+  const float PatchEdge=FMath::PerlinNoise2D(WorldXY*.0017f+FVector2D(9.4f,56.2f));
+  const float PatchNoise=.5f+.5f*(BroadPatch*.75f+PatchEdge*.25f);
+  const float PatchAlpha=FMath::Clamp((PatchNoise-.42f)/.24f,0.f,1.f);
+  const float PatchRock=.62f*PatchAlpha*PatchAlpha*(3.f-2.f*PatchAlpha);
+  const float RockBlend=1.f-(1.f-SlopeRock)*(1.f-PatchRock);
+  Colors.Add(FLinearColor(RockBlend,1.f,1.f,1.f));
  };
  for(int32 Y=0;Y<Size;++Y) for(int32 X=0;X<Size;++X) AddVertex(-Extent+X*Step,-Extent+Y*Step);
  for(int32 Y=0;Y<Size-1;++Y) for(int32 X=0;X<Size-1;++X)

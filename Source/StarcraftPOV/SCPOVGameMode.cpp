@@ -122,13 +122,12 @@ void ASCPOVGameMode::BuildOutpost()
    AddBlock(FVector(Row*850.f,Side*2100.f,80), FVector(5.5f,1.5f,1.6f), FRotator(0,Row*3.f,0));
    AddBlock(FVector(Side*3200.f,Row*900.f,90), FVector(1.7f,5.f,1.8f), FRotator::ZeroRotator);
   }
-  if(!AddOriginalStructure(Side<0?TEXT("Barracks"):TEXT("SupplyDepot"),FVector(-1800,Side*1300.f,0),Side<0?900.f:700.f))
-  {
-   AddBlock(FVector(-1800,Side*1300.f,260), FVector(8,5,5.2f), FRotator::ZeroRotator);
-   AddBlock(FVector(-1800,Side*1300.f,550), FVector(8.7f,5.7f,.6f), FRotator::ZeroRotator);
-   AddBlock(FVector(-2400,Side*1300.f,720), FVector(.3f,.3f,9), FRotator::ZeroRotator);
-  }
  }
+ AddOriginalStructure(TEXT("Barracks"),FVector(-1500,-1450,0),900.f);
+ AddOriginalStructure(TEXT("SupplyDepot"),FVector(-2200,1400,0),560.f);
+ AddOriginalStructure(TEXT("Commandcenter"),FVector(-2500,0,0),1200.f,1050.f);
+ AddOriginalStructure(TEXT("Factory"),FVector(-600,1580,0),900.f,750.f);
+ AddOriginalStructure(TEXT("Engineeringbay"),FVector(1000,-1700,0),800.f,650.f);
  // The original bunker is solid cover; the walk-in blockout is only a missing-asset fallback.
  if(!AddOriginalStructure(TEXT("Bunker"),FVector(-900,0,0),1200.f,1100.f))
  {
@@ -168,6 +167,7 @@ void ASCPOVGameMode::BuildOutpost()
   AddBlock(FVector(2200,Side*550.f,28),FVector(9,.18f,.25f),FRotator::ZeroRotator);
   AddBlock(FVector(2200+Side*450.f,0,28),FVector(.18f,11,.25f),FRotator::ZeroRotator);
  }
+ BuildOutpostDetails();
  UMaterialInterface* OriginalSky=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_SC2Sky.M_SC2Sky"));
  // Low warm sunlight reveals silhouettes; restrained sky fill preserves ground shadows.
  ADirectionalLight* Sun=GetWorld()->SpawnActor<ADirectionalLight>(FVector(0,0,3000),FRotator::ZeroRotator);
@@ -320,6 +320,8 @@ void ASCPOVGameMode::SpawnWave()
   {
    int32 Species=0;
    if(Elapsed>=100.f && Index==0 && Ultralisks.Num()<2) { Species=2; Ultralisks.Add(Enemy); }
+   else if(Elapsed>=30.f && Index==2) Species=3;
+   else if(Elapsed>=15.f && Index==Count-1) Species=4;
    else if(Elapsed>=45.f && (Index==1 || FMath::FRand()<.35f)) Species=1;
    Enemy->SetSpecies(Species);
   }
@@ -328,6 +330,7 @@ void ASCPOVGameMode::SpawnWave()
 void ASCPOVGameMode::Tick(float DeltaSeconds)
 {
  Super::Tick(DeltaSeconds);
+ TickExpansion(DeltaSeconds);
  TickSmokeChecks(DeltaSeconds);
  TickAnimationChecks(DeltaSeconds);
  TickCaptureTour(DeltaSeconds);

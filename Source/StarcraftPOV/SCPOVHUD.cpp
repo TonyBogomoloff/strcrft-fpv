@@ -61,7 +61,7 @@ void ASCPOVHUD::DrawHUD()
   for(int N=1;N<10;++N) DrawRect(FLinearColor(0,0,0,.8),X+Width*N/10,Y,1,6*UI);
  };
  for(TActorIterator<ASCZergling> It(GetWorld());It;++It)
-  UnitBar(*It,It->GetSpecies()==2?320.f:It->GetSpecies()==1?175.f:85.f);
+  UnitBar(*It,It->GetVisualHeight());
  for(TActorIterator<ASCFirebat> It(GetWorld());It;++It) UnitBar(*It,190.f);
  const int32 Seconds=FMath::Max(0,FMath::CeilToInt(GM->GetTimeRemaining()));
  DrawRect(Panel,Margin,Margin,440.f*UI,103.f*UI);

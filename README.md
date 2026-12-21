@@ -345,3 +345,21 @@ bash Scripts/run.sh -unattended -nosound -RenderOffscreen -SCPOVNoEnemies -SCPOV
 
 Он сохраняет `units_*.png` в Saved/Screenshots/Linux: солдат с двумя дистанциями
 камеры, огнемётчик с пламенем, танк с отдельно повёрнутой башней и виды от первого лица.
+
+## Industrial outpost and additional Zerg
+
+The existing map now includes a command center, factory, engineering bay, graded roads,
+service aprons, cargo containers, floodlight masts and reinforced perimeter panels.
+Both service lanes and the extraction corridor retain tank clearance. Decorative
+geometry shares instanced mesh/material batches; original SC2 assets remain outside Git.
+
+Two additional species join the existing waves:
+- Baneling: 55 health, fast approach, 0.7-second fuse, line-of-sight acid blast within
+  330 cm of the victim's capsule. Killing it cancels the fuse; self-detonation gives no kill credit.
+- Roach: 180 health, 30% damage reduction, slower movement and a dodgeable acid projectile
+  dealing 20 damage. Banelings appear after 15 seconds and roaches after 30 seconds.
+
+`-SCPOVNoEnemies -SCPOVExpansionChecks -NullRHI` exercises asset/skeleton compatibility,
+tank passage, roach armor/projectile damage, and baneling fuse/death/round-end behavior.
+`-SCPOVNoEnemies -SCPOVExpansionCapture` captures the base and both new species in-engine.
+The expansion exporter, texture converter and scoped importer are included in `Scripts/build.sh`.

@@ -34,6 +34,7 @@ float ASCPOVTerrain::HeightAt(float X,float Y)
   const float Alpha=FMath::Clamp(Distance/Transition,0.f,1.f);
   Height*=Alpha*Alpha*(3.f-2.f*Alpha);
  };
+ Flatten(0,0,3100,1900,400); // Graded industrial base, with a soft transition to natural terrain.
  Flatten(-900,0,600,550,220); // Walk-in bunker foundation only.
  Flatten(-1800,-1300,450,300,200);
  Flatten(-1800,1300,450,300,200);

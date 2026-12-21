@@ -13,7 +13,9 @@ public:
  virtual float TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer) override;
  void SetSpecies(int32 Value);
  int32 GetSpecies() const { return Species; }
- float GetMaxHealth() const { return Species==2?600.f:Species==1?110.f:75.f; }
+ float GetMaxHealth() const { return Species==4?55.f:Species==3?180.f:Species==2?600.f:Species==1?110.f:75.f; }
+ float GetVisualHeight() const { return Species==4?95.f:Species==3?125.f:Species==2?320.f:Species==1?175.f:85.f; }
+ bool IsArmed() const { return BanelingFuse>0.f; }
  float GetHealth() const { return Health; }
  bool IsDying() const { return bDying; }
  FName GetAnimationState() const { return AnimationState; }
@@ -25,6 +27,8 @@ private:
  void PlayVisual(FName State, class UAnimSequence* Clip, bool bLoop, float Duration=0.f);
  void UpdateLocomotion(float DeltaSeconds);
  void StartDeathAnimation();
+ void Detonate();
+ float BanelingFuse=0.f;
  void ApplyAppearance();
  void LoadOriginalModel();
  FVector LastPosition = FVector::ZeroVector;
@@ -69,6 +73,8 @@ class STARCRAFTPOV_API ASCSpine : public AActor
 public:
  ASCSpine();
  virtual void Tick(float DeltaSeconds) override;
+ float ImpactDamage=12.f;
+ bool bAcid=false;
  FVector Velocity = FVector::ZeroVector;
 private:
  float RemainingLife = 3.f;

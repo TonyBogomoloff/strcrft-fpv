@@ -66,11 +66,11 @@ void ASCZergling::BeginPlay()
 void ASCZergling::SetSpecies(int32 Value)
 {
  if(bDying) return;
- Species = FMath::Clamp(Value, 0, 2);
+ Species = FMath::Clamp(Value, 0, 4);
  Health = GetMaxHealth();
- GetCharacterMovement()->MaxWalkSpeed = Species == 2 ? 210.f : Species == 1 ? 220.f : 300.f;
+ GetCharacterMovement()->MaxWalkSpeed = Species==4?360.f:Species==3?190.f:Species == 2 ? 210.f : Species == 1 ? 220.f : 300.f;
  const float OldHalf = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
- SetActorScale3D(Species == 2 ? FVector(2.8f) : Species == 1 ? FVector(1.05f,1.05f,1.9f) : FVector(1.f));
+ SetActorScale3D(Species==3?FVector(1.5f,1.5f,1.4f):Species == 2 ? FVector(2.8f) : Species == 1 ? FVector(1.05f,1.05f,1.9f) : FVector(1.f));
  const float Lift = GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - OldHalf;
  if (Lift > 0) AddActorWorldOffset(FVector(0,0,Lift),false);
  ApplyAppearance();
@@ -94,7 +94,7 @@ void ASCZergling::ApplyAppearance()
 }
 void ASCZergling::LoadOriginalModel()
 {
- const FString Unit=Species==2?TEXT("Ultralisk"):Species==1?TEXT("Hydralisk"):TEXT("Zergling");
+ const FString Unit=Species==4?TEXT("Baneling"):Species==3?TEXT("Roach"):Species==2?TEXT("Ultralisk"):Species==1?TEXT("Hydralisk"):TEXT("Zergling");
  const FString Folder=TEXT("/Game/Imported/SC2/")+Unit+TEXT("/");
  USkeletalMesh* Original=LoadObject<USkeletalMesh>(nullptr,*(Folder+Unit+TEXT(".")+Unit));
  if(!Original) return;
@@ -102,7 +102,7 @@ void ASCZergling::LoadOriginalModel()
  for(UStaticMeshComponent* Part:Parts) Part->SetVisibility(false);
  GetMesh()->SetSkeletalMesh(Original);
  GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
- const float Height=Species==2?320.f:Species==1?175.f:85.f;
+ const float Height=GetVisualHeight();
  const FBoxSphereBounds Bounds=Original->GetBounds();
  const float Scale=Height/FMath::Max(1.f,Bounds.BoxExtent.Z*2.f);
  const FVector ActorScale=GetActorScale3D();
@@ -110,7 +110,7 @@ void ASCZergling::LoadOriginalModel()
  GetMesh()->SetRelativeLocation(FVector(0,0,-GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()-(Bounds.Origin.Z-Bounds.BoxExtent.Z)*Scale/ActorScale.Z));
  GetMesh()->SetRelativeRotation(FRotator(0,-90,0));
  WalkAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Walk.Walk")));
- AttackAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Attack.Attack")));
+ AttackAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Attack.Attack")),nullptr,LOAD_NoWarn|LOAD_Quiet);
  StandAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Stand.Stand")));
  auto Optional=[&](const TCHAR* Name) { return LoadObject<UAnimSequence>(nullptr,*(Folder+Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet); };
  AttackVariants.Reset();
@@ -163,7 +163,7 @@ void ASCZergling::UpdateLocomotion(float DeltaSeconds)
 void ASCZergling::StartDeathAnimation()
 {
  UAnimSequence* Clip=DeathAnimation;
- if(Species!=2)
+ if(Species<=1)
  {
   const FString Unit=Species==1?TEXT("HydraliskDeath"):TEXT("ZerglingDeath");
   const FString Folder=TEXT("/Game/Imported/SC2/")+Unit+TEXT("/");
@@ -222,7 +222,7 @@ void ASCZergling::Tick(float DeltaSeconds)
  if (!Mode || !Mode->IsRoundActive())
  {
   GetCharacterMovement()->StopMovementImmediately(); ConsumeMovementInputVector();
-  AttackVisualTime=0; AttackWindup=0; AttackTarget.Reset(); SpawnRemaining=0;
+  BanelingFuse=0; AttackVisualTime=0; AttackWindup=0; AttackTarget.Reset(); SpawnRemaining=0;
   if(Mode && Mode->GetRoundState()==3 && VictoryAnimation && !bVictoryPlayed)
   {
    bVictoryPlayed=true; VictoryRemaining=FMath::Max(.1f,VictoryAnimation->GetPlayLength());
@@ -278,7 +278,20 @@ void ASCZergling::Tick(float DeltaSeconds)
  FCollisionQueryParams SightParams(SCENE_QUERY_STAT(ZergSight),false,this);
  const bool Blocked=GetWorld()->LineTraceSingleByChannel(Sight,GetActorLocation(),Target->GetActorLocation(),ECC_Visibility,SightParams);
  const bool CanSee=!Blocked || Sight.GetActor()==Target;
- const float StopDistance = (Species==1 && CanSee ? 850.f : Species==2 ? 195.f : 78.f)+ExtraReach;
+ if(Species==4)
+ {
+  if(BanelingFuse<=0.f && CanSee && Distance<160.f+ExtraReach && VerticalGap<160.f+ExtraReach)
+  { BanelingFuse=.7f; PlayVisual(TEXT("Armed"),StandAnimation,true); }
+  if(BanelingFuse>0.f)
+  {
+   GetCharacterMovement()->StopMovementImmediately(); ConsumeMovementInputVector();
+   BanelingFuse-=DeltaSeconds;
+   GetMesh()->SetRelativeLocation(MeshRest+FVector(0,0,8.f*FMath::Abs(FMath::Sin(BanelingFuse*35.f))));
+   if(BanelingFuse<=0.f) Detonate();
+   return;
+  }
+ }
+ const float StopDistance = (Species==3 && CanSee ? 600.f : Species==1 && CanSee ? 850.f : Species==2 ? 195.f : 78.f)+ExtraReach;
  if(Distance>StopDistance)
  {
   if(ClearDistance(Direction)<160.f)
@@ -325,13 +338,17 @@ void ASCZergling::Tick(float DeltaSeconds)
    const bool Wall=GetWorld()->LineTraceSingleByChannel(Contact,GetActorLocation(),Victim->GetActorLocation(),ECC_Visibility,SightParams);
    if(!Wall || Contact.GetActor()==Victim)
    {
-    if(Species==1)
+    if(Species==1 || Species==3)
     {
      const FVector Origin=GetActorLocation()+ToVictim.GetSafeNormal2D()*65.f+FVector(0,0,35.f);
      FActorSpawnParameters Params; Params.Owner=this;
      Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
      if(ASCSpine* Spine=GetWorld()->SpawnActor<ASCSpine>(ASCSpine::StaticClass(),Origin,ToVictim.Rotation(),Params))
-      Spine->Velocity=(Victim->GetActorLocation()-Origin).GetSafeNormal()*1000.f;
+     {
+      Spine->Velocity=(Victim->GetActorLocation()-Origin).GetSafeNormal()*(Species==3?750.f:1000.f);
+      Spine->ImpactDamage=Species==3?20.f:12.f; Spine->bAcid=Species==3;
+      if(Spine->bAcid) Spine->SetActorScale3D(FVector(1.7f));
+     }
      ASCCombatFX::Emit(GetWorld(),Origin,ToVictim,2);
     }
     else if(ToVictim.Size2D()<(Species==2?270.f:130.f)+VictimReach && FMath::Abs(ToVictim.Z)<200.f+VictimReach)
@@ -340,14 +357,14 @@ void ASCZergling::Tick(float DeltaSeconds)
    AttackTarget.Reset();
   }
  }
- else if(AttackVisualTime<=0.f && AttackCooldown<=0.f && CanSee && VerticalGap<240.f+ExtraReach && Distance<(Species==1?1400.f:Species==2?260.f:115.f)+ExtraReach)
+ else if(Species!=4 && AttackVisualTime<=0.f && AttackCooldown<=0.f && CanSee && VerticalGap<240.f+ExtraReach && Distance<(Species==3?1000.f:Species==1?1400.f:Species==2?260.f:115.f)+ExtraReach)
  {
   AttackTarget=Target;
   UAnimSequence* Clip=AttackVariants.Num()?AttackVariants[AttackVariantIndex++%AttackVariants.Num()].Get():AttackAnimation.Get();
   AttackVisualTime=Clip?FMath::Clamp(Clip->GetPlayLength(),.35f,2.5f):.65f;
   // Source clips contain no gameplay notifies: contact occurs at 40% of the played clip.
   AttackWindup=AttackVisualTime*.4f;
-  AttackCooldown=FMath::Max(AttackVisualTime,Species==1?1.6f:Species==2?1.5f:.85f);
+  AttackCooldown=FMath::Max(AttackVisualTime,Species==3?2.f:Species==1?1.6f:Species==2?1.5f:.85f);
   IdleTime=0; FidgetRemaining=0;
   PlayVisual(TEXT("Attack"),Clip,false,AttackVisualTime);
   SetActorRotation(Direction.Rotation());
@@ -384,7 +401,7 @@ void ASCSpine::Tick(float DeltaSeconds)
  if(GetWorld()->SweepSingleByChannel(Hit,Start,End,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(6.f),Params))
  {
   if(Cast<ASCMarine>(Hit.GetActor()) || Cast<ASCFirebat>(Hit.GetActor()))
-   UGameplayStatics::ApplyDamage(Hit.GetActor(),12.f,nullptr,GetOwner(),nullptr);
+   UGameplayStatics::ApplyDamage(Hit.GetActor(),ImpactDamage,nullptr,GetOwner(),nullptr);
   ASCCombatFX::Emit(GetWorld(),Hit.ImpactPoint,Hit.ImpactNormal,2);
   Destroy();
  }
@@ -393,7 +410,7 @@ void ASCSpine::Tick(float DeltaSeconds)
 float ASCZergling::TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer)
 {
  if (bDying || Damage <= 0.f) return 0.f;
- const float Applied = FMath::Min(Health, Damage);
+ const float Applied = FMath::Min(Health, Damage*(Species==3?.7f:1.f));
  Health -= Applied;
  HitReact=.18f;
  FVector Point=GetActorLocation(), Normal=Causer?(Point-Causer->GetActorLocation()).GetSafeNormal():FVector::UpVector;
@@ -402,7 +419,7 @@ float ASCZergling::TakeDamage(float Damage, FDamageEvent const& Event, AControll
  ASCCombatFX::Emit(GetWorld(),Point,Normal,0);
  if (Health <= 0.f)
  {
-  bDying = true;
+  bDying = true; BanelingFuse=0.f;
   AttackTarget.Reset(); AttackWindup=0;
   GetCharacterMovement()->StopMovementImmediately();
   GetCharacterMovement()->DisableMovement();
@@ -422,4 +439,28 @@ float ASCZergling::TakeDamage(float Damage, FDamageEvent const& Event, AControll
   UE_LOG(LogTemp,Display,TEXT("SCPOV_CORPSE species=%d original_death=%d duration=%.2f"),Species,bOriginalDeath,DeathDuration);
  }
  return Applied;
+}
+
+void ASCZergling::Detonate()
+{
+ if(bDying) return;
+ const ASCPOVGameMode* Mode=Cast<ASCPOVGameMode>(GetWorld()->GetAuthGameMode());
+ if(!Mode || !Mode->IsRoundActive()) { BanelingFuse=0; return; }
+ ++AttackEventCount;
+ ASCCombatFX::Emit(GetWorld(),GetActorLocation(),FVector::UpVector,6);
+ // Radius is measured from the victim's capsule surface so tanks can be hit too.
+ for(TActorIterator<ACharacter> It(GetWorld());It;++It)
+ {
+  if(!Cast<ASCMarine>(*It) && !Cast<ASCFirebat>(*It)) continue;
+  const FVector Delta=It->GetActorLocation()-GetActorLocation();
+  const float Distance=FMath::Max(0.f,static_cast<float>(Delta.Size())-It->GetCapsuleComponent()->GetScaledCapsuleRadius());
+  if(Distance>330.f) continue;
+  FHitResult Hit; FCollisionQueryParams Q(SCENE_QUERY_STAT(BanelingBlast),false,this);
+  if(GetWorld()->LineTraceSingleByChannel(Hit,GetActorLocation(),It->GetActorLocation(),ECC_Visibility,Q) && Hit.GetActor()!=*It) continue;
+  UGameplayStatics::ApplyDamage(*It,45.f*(1.f-Distance/500.f),GetController(),this,nullptr);
+ }
+ // Self-detonation is not a player kill and cannot leave a live attack or corpse collider.
+ bDying=true; Health=0; BanelingFuse=0; AttackWindup=0; AttackTarget.Reset();
+ GetCharacterMovement()->DisableMovement(); SetActorEnableCollision(false);
+ SetActorHiddenInGame(true); SetActorTickEnabled(false); SetLifeSpan(.1f);
 }

@@ -21,6 +21,15 @@ public:
  FVector GetExtractionLocation() const { return FVector(2200.f, 0.f, 120.f); }
 private:
  void BuildOutpost();
+ void BuildOutpostDetails();
+ void TickExpansion(float Dt);
+ int32 ExpansionStage=0;
+ float ExpansionTime=0.f,ExpansionTotal=0.f,ExpansionHealth=0.f;
+ int32 ExpansionKills=0;
+ TWeakObjectPtr<class ASCZergling> ExpansionEnemy;
+ TWeakObjectPtr<class ASCFirebat> ExpansionCoveredAlly;
+ TWeakObjectPtr<AActor> ExpansionCover;
+ float ExpansionAllyHealth=0.f;
  float PlayDropshipAnimation(const TCHAR* Name,bool bLoop);
  void TickDropshipDeparture(float DeltaSeconds);
  void SpawnWave();

@@ -22,6 +22,9 @@ public:
  float GetStimCooldownRemaining() const;
  void ActivateStim();
  FName GetViewAnimationState() const { return ViewAnimationState; }
+ bool IsTopDown() const { return bTopDown; }
+ FVector GetAimMarker() const;
+ void ToggleCamera();
  void AddKill() { ++Kills; }
 protected:
  virtual void BeginPlay() override;
@@ -29,6 +32,21 @@ protected:
 private:
  UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
  UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Gun;
+ UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> TacticalCamera;
+ UPROPERTY() TObjectPtr<class UAnimSequence> BodyIdle;
+ UPROPERTY() TObjectPtr<class UAnimSequence> BodyWalk;
+ UPROPERTY() TObjectPtr<class UAnimSequence> BodyAttack;
+ UPROPERTY() TObjectPtr<class UAnimSequence> BodyDeath;
+ UPROPERTY() TObjectPtr<class UAnimSequence> BodyCurrent;
+ bool bTopDown=false;
+ float CameraBlend=0.f;
+ float SavedPitch=0.f;
+ float AttackPoseTime=0.f;
+ void GetShot(FVector& Start,FVector& Direction) const;
+ void TickCameraChecks(float Dt);
+ int32 CameraCheckStage=0;
+ float CameraCheckTime=0.f;
+ FVector CameraCheckPosition;
  FVector GunRest;
  FVector CameraRest;
  FVector ViewOffset=FVector::ZeroVector;

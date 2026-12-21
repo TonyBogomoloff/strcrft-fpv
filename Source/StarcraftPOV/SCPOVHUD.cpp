@@ -95,12 +95,20 @@ void ASCPOVHUD::DrawHUD()
  // Dedicated footer is below both status panels, with a safe bottom margin.
  const float FooterY=H-32.f*UI;
  DrawRect(FLinearColor(.01f,.018f,.025f,.75f),Margin,FooterY-3.f*UI,W-Margin*2.f,28.f*UI);
- CenterLabel(TEXT("WASD MOVE   MOUSE FIRE   R RELOAD   F STIM   SHIFT SPRINT   SPACE JUMP"),FooterY,Muted,14.f);
+ CenterLabel(TEXT("WASD MOVE   MOUSE FIRE   R RELOAD   F STIM   SHIFT SPRINT   SPACE JUMP   V CAMERA"),FooterY,Muted,14.f);
  if(GM->IsRoundActive())
  {
+  FVector2D Aim(W/2,H/2);
+  if(Marine && Marine->IsTopDown())
+  {
+   PlayerOwner->ProjectWorldLocationToScreen(Marine->GetAimMarker(),Aim,true);
+   FVector2D Origin;
+   if(PlayerOwner->ProjectWorldLocationToScreen(Marine->GetActorLocation(),Origin,true))
+    DrawLine(Origin.X,Origin.Y,Aim.X,Aim.Y,FLinearColor(.35f,.86f,1.f,.4f),1.f);
+  }
   const float Arm=12.f*UI,Gap=4.f*UI;
-  DrawLine(W/2-Arm,H/2,W/2-Gap,H/2,Cyan,1.5f); DrawLine(W/2+Gap,H/2,W/2+Arm,H/2,Cyan,1.5f);
-  DrawLine(W/2,H/2-Arm,W/2,H/2-Gap,Cyan,1.5f); DrawLine(W/2,H/2+Gap,W/2,H/2+Arm,Cyan,1.5f);
+  DrawLine(Aim.X-Arm,Aim.Y,Aim.X-Gap,Aim.Y,Cyan,1.5f); DrawLine(Aim.X+Gap,Aim.Y,Aim.X+Arm,Aim.Y,Cyan,1.5f);
+  DrawLine(Aim.X,Aim.Y-Arm,Aim.X,Aim.Y-Gap,Cyan,1.5f); DrawLine(Aim.X,Aim.Y+Gap,Aim.X,Aim.Y+Arm,Cyan,1.5f);
   if(GM->GetRoundState()==1 && Marine)
   {
    const int32 Distance=FMath::RoundToInt(FVector::Dist2D(Marine->GetActorLocation(),GM->GetExtractionLocation())/100.f);

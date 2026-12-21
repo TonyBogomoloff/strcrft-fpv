@@ -1,4 +1,14 @@
 #include "SCMarine.h"
+#include "SCZergling.h"
+#include "SCFirebat.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Animation/AnimSequence.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
+#include "UnrealClient.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "SCCombatFX.h"
 #include "GameFramework/Controller.h"
 #include "SCPOVGameMode.h"
@@ -6,6 +16,7 @@
 #include "Engine/StaticMesh.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/InputComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -28,6 +39,11 @@ ASCMarine::ASCMarine()
  Camera->SetRelativeLocation(FVector(0, 0, 64));
  Camera->bUsePawnControlRotation = true;
  Camera->SetFieldOfView(95.f);
+ TacticalCamera=CreateDefaultSubobject<UCameraComponent>(TEXT("TacticalCamera"));
+ TacticalCamera->SetupAttachment(GetRootComponent());
+ TacticalCamera->SetUsingAbsoluteRotation(true);
+ TacticalCamera->SetAutoActivate(false);
+ TacticalCamera->SetFieldOfView(60.f);
  Gun = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PrototypeRifle"));
  Gun->SetupAttachment(Camera);
  Gun->SetRelativeLocation(FVector(49, 20, -21));
@@ -116,6 +132,22 @@ void ASCMarine::BeginPlay()
  }
  GunRest=Gun->GetRelativeLocation();
  CameraRest=Camera->GetRelativeLocation();
+ if(USkeletalMesh* Body=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Imported/SC2/Marine/Marine.Marine")))
+ {
+  const FBoxSphereBounds Bounds=Body->GetBounds();
+  const float Scale=184.f/FMath::Max(1.f,2.f*Bounds.BoxExtent.Z);
+  GetMesh()->SetSkeletalMesh(Body);
+  GetMesh()->SetRelativeScale3D(FVector(Scale));
+  GetMesh()->SetRelativeRotation(FRotator::ZeroRotator);
+  GetMesh()->SetRelativeLocation(FVector(-Bounds.Origin.X*Scale,-Bounds.Origin.Y*Scale,-92.f-(Bounds.Origin.Z-Bounds.BoxExtent.Z)*Scale));
+  GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+  BodyIdle=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Imported/SC2/Marine/Stand.Stand"));
+  BodyWalk=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Imported/SC2/Marine/Walk.Walk"));
+  BodyAttack=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Imported/SC2/Marine/Attack01.Attack01"));
+  BodyDeath=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Imported/SC2/Marine/Death.Death"));
+ }
+ GetMesh()->SetHiddenInGame(true);
+ TacticalCamera->Deactivate();
 }
 void ASCMarine::Tick(float Dt)
 {
@@ -152,7 +184,7 @@ void ASCMarine::Tick(float Dt)
   ViewAnimationState=TEXT("Reload");
  }
  if(HitViewTime>0) { const float Pulse=HitViewTime/.25f; Offset.X-=3.f*Pulse; Rotation.Roll+=6.f*Pulse; ViewAnimationState=TEXT("Hit"); }
- if(bDead)
+ if(bDead && !bTopDown)
  {
   DeathViewTime+=Dt;
   const float Fall=FMath::Clamp(DeathViewTime/1.1f,0.f,1.f);
@@ -166,6 +198,19 @@ void ASCMarine::Tick(float Dt)
  ViewRotation=FMath::RInterpTo(ViewRotation,Rotation,Dt,12.f);
  Gun->SetRelativeLocation(GunRest+ViewOffset+FVector(-Recoil*3.f,0,Recoil*.5f));
  Gun->SetRelativeRotation(ViewRotation+FRotator(Recoil*2.f,0,0));
+ if(TacticalCamera->IsActive() && !bDead) Camera->SetWorldRotation(GetControlRotation());
+ CameraBlend=FMath::FInterpConstantTo(CameraBlend,bTopDown?1.f:0.f,Dt,2.f);
+ const float Blend=FMath::SmoothStep(0.f,1.f,CameraBlend);
+ const FRotator TopRotation(-58.f,0,0);
+ const FVector TopLocation=GetActorLocation()-TopRotation.Vector()*1900.f;
+ TacticalCamera->SetWorldLocation(FMath::Lerp(Camera->GetComponentLocation(),TopLocation,Blend));
+ TacticalCamera->SetWorldRotation(FQuat::Slerp(Camera->GetComponentQuat(),TopRotation.Quaternion(),Blend));
+ TacticalCamera->SetFieldOfView(FMath::Lerp(95.f,60.f,Blend));
+ if(!bTopDown && CameraBlend==0.f && TacticalCamera->IsActive()) { TacticalCamera->Deactivate(); Camera->Activate(); }
+ AttackPoseTime=FMath::Max(0.f,AttackPoseTime-Dt);
+ UAnimSequence* Clip=bDead?BodyDeath.Get():AttackPoseTime>0.f?BodyAttack.Get():Speed>10.f?BodyWalk.Get():BodyIdle.Get();
+ if(Clip && Clip!=BodyCurrent) { BodyCurrent=Clip; GetMesh()->PlayAnimation(Clip,!bDead); }
+ TickCameraChecks(Dt);
 }
 bool ASCMarine::CanAct() const
 {
@@ -186,12 +231,13 @@ void ASCMarine::SetupPlayerInputComponent(UInputComponent* Input)
  Input->BindAction("Fire", IE_Pressed, this, &ASCMarine::StartFire);
  Input->BindAction("Fire", IE_Released, this, &ASCMarine::StopFire);
  Input->BindAction("Reload", IE_Pressed, this, &ASCMarine::Reload);
+ Input->BindAction("ToggleCamera", IE_Pressed, this, &ASCMarine::ToggleCamera);
  Input->BindAction("Stim", IE_Pressed, this, &ASCMarine::ActivateStim);
 }
-void ASCMarine::Forward(float Value) { if (CanAct()) AddMovementInput(GetActorForwardVector(), Value); }
-void ASCMarine::Right(float Value) { if (CanAct()) AddMovementInput(GetActorRightVector(), Value); }
+void ASCMarine::Forward(float Value) { if (CanAct()) AddMovementInput(bTopDown?FVector::ForwardVector:GetActorForwardVector(), Value); }
+void ASCMarine::Right(float Value) { if (CanAct()) AddMovementInput(bTopDown?FVector::RightVector:GetActorRightVector(), Value); }
 void ASCMarine::Turn(float Value) { if (!bDead) AddControllerYawInput(Value); }
-void ASCMarine::Look(float Value) { if (!bDead) AddControllerPitchInput(Value); }
+void ASCMarine::Look(float Value) { if (!bDead && !bTopDown) AddControllerPitchInput(Value); }
 void ASCMarine::StartJump() { if (CanAct()) Jump(); }
 void ASCMarine::StartSprint() { if (CanAct()) { bSprinting = true; UpdateMovementSpeed(); } }
 void ASCMarine::StopSprint() { bSprinting = false; UpdateMovementSpeed(); }
@@ -246,19 +292,22 @@ void ASCMarine::Fire()
  if (Ammo <= 0) { Reload(); return; }
  --Ammo;
  Recoil=FMath::Min(Recoil+1.f,2.f);
- const FVector Start = Camera->GetComponentLocation();
- const FVector End = Start + Camera->GetForwardVector() * 12000.f;
+ AttackPoseTime=.18f;
+ FVector Start,Direction;
+ GetShot(Start,Direction);
+ const FVector End = Start + Direction * 12000.f;
  FHitResult Hit;
  FCollisionQueryParams Params(SCENE_QUERY_STAT(MarineFire), true, this);
  const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
  const FVector Target = bHit ? Hit.ImpactPoint : End;
- DrawDebugLine(GetWorld(), Gun->GetComponentLocation() + Camera->GetForwardVector() * 30.f, Target, FColor(255, 195, 70), false, .055f, 0, 2.f);
- ASCCombatFX::Emit(GetWorld(),Gun->GetComponentLocation()+Camera->GetForwardVector()*45.f,Camera->GetForwardVector(),3);
- if(Controller) { FRotator R=Controller->GetControlRotation(); R.Pitch=FMath::ClampAngle(R.Pitch+.65f,-85.f,85.f); R.Yaw+=FMath::FRandRange(-.16f,.16f); Controller->SetControlRotation(R); }
+ const FVector Muzzle=bTopDown?Start+Direction*65.f:Gun->GetComponentLocation()+Direction*30.f;
+ DrawDebugLine(GetWorld(), Muzzle, Target, FColor(255, 195, 70), false, .055f, 0, 2.f);
+ ASCCombatFX::Emit(GetWorld(),Muzzle,Direction,3);
+ if(Controller && !bTopDown) { FRotator R=Controller->GetControlRotation(); R.Pitch=FMath::ClampAngle(R.Pitch+.65f,-85.f,85.f); R.Yaw+=FMath::FRandRange(-.16f,.16f); Controller->SetControlRotation(R); }
  if (bHit)
  {
   DrawDebugPoint(GetWorld(), Target, 8.f, FColor::Orange, false, .15f);
-  if (AActor* Victim = Hit.GetActor()) UGameplayStatics::ApplyPointDamage(Victim, 25.f, Camera->GetForwardVector(), Hit, GetController(), this, nullptr);
+  if (AActor* Victim = Hit.GetActor()) UGameplayStatics::ApplyPointDamage(Victim, 25.f, Direction, Hit, GetController(), this, nullptr);
  }
 }
 void ASCMarine::Reload()
@@ -309,4 +358,126 @@ void ASCMarine::EndPlay(const EEndPlayReason::Type Reason)
  GetWorldTimerManager().ClearTimer(ReloadTimer);
  GetWorldTimerManager().ClearTimer(StimTimer);
  Super::EndPlay(Reason);
+}
+
+void ASCMarine::ToggleCamera()
+{
+ if(bDead || !Controller) return;
+ bTopDown=!bTopDown;
+ FRotator Rotation=Controller->GetControlRotation();
+ if(bTopDown) { SavedPitch=Rotation.Pitch; Rotation.Pitch=0.f; }
+ else Rotation.Pitch=SavedPitch;
+ Controller->SetControlRotation(Rotation);
+ // HiddenInGame preserves each imported/fallback part's individual visibility.
+ Camera->SetHiddenInGame(bTopDown,true);
+ GetMesh()->SetHiddenInGame(!bTopDown);
+ Camera->Deactivate(); TacticalCamera->Activate();
+ UE_LOG(LogTemp,Display,TEXT("SCPOV_CAMERA %s"),bTopDown?TEXT("TOP_DOWN"):TEXT("FIRST_PERSON"));
+}
+void ASCMarine::GetShot(FVector& Start,FVector& Direction) const
+{
+ Start=Camera->GetComponentLocation(); Direction=Camera->GetForwardVector();
+ if(!bTopDown) return;
+ Start=GetActorLocation()+FVector(0,0,28);
+ Direction=FRotator(0,GetControlRotation().Yaw,0).Vector();
+ float Nearest=12000.f;
+ // Only correct elevation: the horizontal ray must intersect the target capsule.
+ // Include allies so the existing friendly-fire rules still apply.
+ for(TActorIterator<ACharacter> It(GetWorld());It;++It)
+ {
+  ACharacter* Unit=*It;
+  const ASCZergling* Zerg=Cast<ASCZergling>(Unit);
+  const ASCFirebat* Ally=Cast<ASCFirebat>(Unit);
+  if((!Zerg || Zerg->GetHealth()<=0.f) && (!Ally || Ally->GetHealth()<=0.f)) continue;
+  const FVector Delta=Unit->GetActorLocation()-Start;
+  const FVector FlatDirection=FRotator(0,GetControlRotation().Yaw,0).Vector();
+  const float Along=FVector::DotProduct(Delta,FlatDirection);
+  const float Side=FMath::Abs(Delta.X*FlatDirection.Y-Delta.Y*FlatDirection.X);
+  if(Along<=0.f || Along>=Nearest || Side>Unit->GetCapsuleComponent()->GetScaledCapsuleRadius()*.95f) continue;
+  const FVector Aim=FVector(FlatDirection.X*Along,FlatDirection.Y*Along,Delta.Z).GetSafeNormal();
+  FHitResult Hit;
+  FCollisionQueryParams Query(SCENE_QUERY_STAT(TacticalAim),true,this);
+  if(GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+Aim*(Delta.Size()+200.f),ECC_Visibility,Query) && Hit.GetActor()==Unit)
+  { Nearest=Along; Direction=Aim; }
+ }
+}
+FVector ASCMarine::GetAimMarker() const
+{
+ return GetActorLocation()+FRotator(0,GetControlRotation().Yaw,0).Vector()*450.f+FVector(0,0,28);
+}
+void ASCMarine::TickCameraChecks(float Dt)
+{
+#if !UE_BUILD_SHIPPING
+ if(!FParse::Param(FCommandLine::Get(),TEXT("SCPOVCameraChecks"))) return;
+ CameraCheckTime+=Dt;
+ APlayerController* PC=Cast<APlayerController>(Controller);
+ if(!PC) return;
+ auto Check=[&](bool Valid,const TCHAR* Detail)
+ {
+  if(!Valid) { UE_LOG(LogTemp,Error,TEXT("SCPOV_CAMERA_FAIL %s"),Detail); FPlatformMisc::RequestExitWithStatus(false,1); }
+  return Valid;
+ };
+ auto Key=[&](const FKey& K,EInputEvent E) { PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),K,E,0)); };
+ if(CameraCheckStage==0 && CameraCheckTime>.5f)
+ {
+  PC->SetControlRotation(FRotator(-17,90,0));
+  CameraCheckPosition=GetActorLocation();
+  Key(EKeys::V,IE_Pressed); Key(EKeys::V,IE_Released); Key(EKeys::W,IE_Pressed);
+  CameraCheckStage=1; CameraCheckTime=0;
+ }
+ else if(CameraCheckStage==1 && CameraCheckTime>.8f)
+ {
+  Key(EKeys::W,IE_Released);
+  if(!Check(bTopDown && CameraBlend==1.f && TacticalCamera->IsActive() && !GetMesh()->bHiddenInGame && GetMesh()->GetSkeletalMeshAsset() && Gun->bHiddenInGame,TEXT("V must select overhead camera and body"))) return;
+  if(!Check(GetActorLocation().X-CameraCheckPosition.X>30.f && FMath::Abs(GetActorLocation().Y-CameraCheckPosition.Y)<20.f,TEXT("W must move screen-up independent of facing"))) return;
+  Look(20.f);
+  if(!Check(FMath::IsNearlyZero(PC->RotationInput.Pitch),TEXT("overhead vertical mouse input must be ignored"))) return;
+  GetCharacterMovement()->StopMovementImmediately();
+  PC->SetControlRotation(FRotator::ZeroRotator);
+  const FVector OldPosition=GetActorLocation();
+  SetActorLocation(OldPosition+FVector(0,0,1800));
+  FActorSpawnParameters Spawn; Spawn.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+  ASCZergling* Target=GetWorld()->SpawnActor<ASCZergling>(GetActorLocation()+FVector(700,0,350),FRotator::ZeroRotator,Spawn);
+  if(!Check(Target!=nullptr,TEXT("spawn elevation target"))) return;
+  FVector Start,Direction;
+  GetShot(Start,Direction);
+  if(!Check(Direction.Z>.3f && FMath::Abs(Direction.Y)<.001f,TEXT("aim must correct height without rotating horizontal bearing"))) return;
+  const float Before=Target->GetHealth();
+  const int32 BeforeAmmo=Ammo;
+  Fire();
+  if(!Check(Target->GetHealth()==Before-25.f && Ammo==BeforeAmmo-1 && FMath::IsNearlyZero(PC->GetControlRotation().Pitch),TEXT("overhead shot damages elevated target without vertical recoil"))) return;
+  Target->SetActorLocation(GetActorLocation()+FVector(700,180,350));
+  GetShot(Start,Direction);
+  if(!Check(FMath::IsNearlyZero(Direction.Z),TEXT("aim must not acquire horizontally missed target"))) return;
+  Target->SetActorLocation(GetActorLocation()+FVector(700,0,350));
+  AActor* Wall=GetWorld()->SpawnActor<AActor>();
+  UBoxComponent* Box=NewObject<UBoxComponent>(Wall);
+  Wall->SetRootComponent(Box); Wall->AddInstanceComponent(Box);
+  Box->SetBoxExtent(FVector(30,200,600)); Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+  Box->SetCollisionResponseToAllChannels(ECR_Block); Box->RegisterComponent();
+  Wall->SetActorLocation(GetActorLocation()+FVector(350,0,200));
+  Fire();
+  if(!Check(Target->GetHealth()==Before-25.f,TEXT("cover must block assisted shots"))) return;
+  Wall->Destroy(); Target->Destroy(); SetActorLocation(OldPosition);
+  FScreenshotRequest::RequestScreenshot(TEXT("camera_top_down.png"),true,false);
+  CameraCheckStage=2; CameraCheckTime=0;
+ }
+ else if(CameraCheckStage==2 && CameraCheckTime>.5f)
+ {
+  Key(EKeys::V,IE_Pressed); Key(EKeys::V,IE_Released);
+  CameraCheckStage=3; CameraCheckTime=0;
+ }
+ else if(CameraCheckStage==3 && CameraCheckTime>.8f)
+ {
+  if(!Check(!bTopDown && CameraBlend==0.f && Camera->IsActive() && GetMesh()->bHiddenInGame && !Gun->bHiddenInGame && FMath::IsNearlyEqual(FRotator::NormalizeAxis(PC->GetControlRotation().Pitch),-17.f),TEXT("V must restore first person, weapon and saved pitch"))) return;
+  FScreenshotRequest::RequestScreenshot(TEXT("camera_first_person.png"),true,false);
+  CameraCheckStage=4; CameraCheckTime=0;
+ }
+ else if(CameraCheckStage==4 && CameraCheckTime>.5f)
+ {
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_CAMERA_PASS toggle movement elevation cover recoil restore"));
+  FPlatformMisc::RequestExitWithStatus(false,0); CameraCheckStage=5;
+ }
+ if(CameraCheckTime>15.f) Check(false,TEXT("camera check timeout"));
+#endif
 }

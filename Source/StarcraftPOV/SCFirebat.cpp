@@ -1,4 +1,5 @@
 #include "SCFirebat.h"
+#include "SCCombatFX.h"
 #include "SCPOVGameMode.h"
 #include "SCZergling.h"
 #include "Components/CapsuleComponent.h"
@@ -99,7 +100,7 @@ void ASCFirebat::SetCombatAnimation(bool bAttacking)
 }
 void ASCFirebat::SetFlamesVisible(bool bVisible)
 {
- for(UStaticMeshComponent* Flame:Flames) if(Flame) Flame->SetVisibility(bVisible);
+ for(UStaticMeshComponent* Flame:Flames) if(Flame) Flame->SetVisibility(false);
 }
 void ASCFirebat::FireCone()
 {
@@ -109,6 +110,7 @@ void ASCFirebat::FireCone()
  // Collect before damage, because death may destroy actors during iteration.
  for(TActorIterator<ASCZergling> It(GetWorld());It;++It)
  {
+  if(It->GetHealth()<=0.f) continue;
   const FVector ToEnemy=It->GetActorLocation()-Origin;
   if(ToEnemy.SizeSquared()>FMath::Square(700.f) || FVector::DotProduct(Forward,ToEnemy.GetSafeNormal())<.72f) continue;
   FCollisionQueryParams Query(SCENE_QUERY_STAT(FirebatFlame),false,this);
@@ -118,21 +120,45 @@ void ASCFirebat::FireCone()
  }
  for(const TWeakObjectPtr<ASCZergling>& Victim:Victims)
   if(Victim.IsValid()) UGameplayStatics::ApplyDamage(Victim.Get(),14.f,GetController(),this,UDamageType::StaticClass());
- FlameTime=.2f;
+ FlameTime=.28f;
  SetFlamesVisible(true);
 }
 void ASCFirebat::Tick(float DeltaSeconds)
 {
  Super::Tick(DeltaSeconds);
  ASCPOVGameMode* GM=Cast<ASCPOVGameMode>(UGameplayStatics::GetGameMode(this));
- if(Health<=0 || !GM || !GM->IsRoundActive()) { SetFlamesVisible(false); SetCombatAnimation(false); return; }
+ if(Health<=0)
+ {
+  DeathTime+=DeltaSeconds;
+  float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.9f,0.f,1.f));
+  GetMesh()->SetRelativeRotation(DeathMeshRotation+FRotator(-85.f*T,0,0));
+  GetMesh()->SetRelativeLocation(DeathMeshLocation+FVector(-25.f*T,0,-12.f*T));
+  if(DeathTime>=1.f) { GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false); }
+  return;
+ }
+ if(!GM || !GM->IsRoundActive()) { SetFlamesVisible(false); SetCombatAnimation(false); return; }
  PulseCooldown-=DeltaSeconds;
  FlameTime-=DeltaSeconds;
  if(FlameTime<=0) SetFlamesVisible(false);
+ EmitCooldown-=DeltaSeconds;
+ if(FlameTime>0 && EmitCooldown<=0)
+ {
+  for(float Side:{-1.f,1.f})
+  {
+   const FVector Origin=GetActorLocation()+GetActorForwardVector()*70.f+GetActorRightVector()*Side*45.f+FVector(0,0,8);
+   FHitResult Wall; FCollisionQueryParams Q(SCENE_QUERY_STAT(FlameVisual),false,this);
+   // Shorten the visible jet against nearby cover.
+   FVector Direction=GetActorForwardVector();
+   if(!GetWorld()->LineTraceSingleByChannel(Wall,Origin,Origin+Direction*120.f,ECC_Visibility,Q))
+    ASCCombatFX::Emit(GetWorld(),Origin,Direction,1);
+  }
+  EmitCooldown=.065f;
+ }
  ASCZergling* Nearest=nullptr;
  float BestDistance=FMath::Square(950.f);
  for(TActorIterator<ASCZergling> It(GetWorld());It;++It)
  {
+  if(It->GetHealth()<=0.f) continue;
   const float Distance=FVector::DistSquared(GetActorLocation(),It->GetActorLocation());
   if(Distance<BestDistance) { BestDistance=Distance; Nearest=*It; }
  }
@@ -149,6 +175,14 @@ float ASCFirebat::TakeDamage(float Damage, FDamageEvent const& Event, AControlle
  if(Health<=0 || Damage<=0 || !GM || !GM->IsRoundActive() || !Causer || !Causer->IsA<ASCZergling>()) return 0;
  const float Applied=FMath::Min(Health,Damage);
  Health-=Applied;
- if(Health<=0) { UE_LOG(LogTemp,Display,TEXT("SCPOV_FIREBAT_KILLED")); Destroy(); }
+ if(Health<=0)
+ {
+  SetFlamesVisible(false); FlameTime=0;
+  SetActorEnableCollision(false);
+  GetCharacterMovement()->StopMovementImmediately(); GetCharacterMovement()->DisableMovement();
+  GetMesh()->bPauseAnims=true;
+  DeathMeshLocation=GetMesh()->GetRelativeLocation(); DeathMeshRotation=GetMesh()->GetRelativeRotation();
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_FIREBAT_KILLED corpse_retained"));
+ }
  return Applied;
 }

@@ -39,6 +39,7 @@ private:
  float SmokeInputHealth = 0.f;
  double SmokeInputStartedAt = 0.0;
  FVector SmokeInputPosition = FVector::ZeroVector;
+ TWeakObjectPtr<class ASCZergling> SmokeCorpse;
  AActor* AddBlock(const FVector& Position, const FVector& Scale, const FRotator& Rotation, bool bSphere = false, bool bCollision = true);
  float RoundDuration = 180.f;
  bool bNoEnemies = false;

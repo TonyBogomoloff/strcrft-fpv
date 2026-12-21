@@ -1,4 +1,6 @@
 #include "SCZergling.h"
+#include "SCCombatFX.h"
+#include "Engine/DamageEvents.h"
 #include "SCMarine.h"
 #include "SCFirebat.h"
 #include "EngineUtils.h"
@@ -108,13 +110,26 @@ void ASCZergling::LoadOriginalModel()
  WalkAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Walk.Walk")));
  AttackAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Attack.Attack")));
  StandAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Stand.Stand")));
+ MeshRest=GetMesh()->GetRelativeLocation();
+ MeshRotation=GetMesh()->GetRelativeRotation();
  CurrentVisualState=-1;
 }
 void ASCZergling::Tick(float DeltaSeconds)
 {
  Super::Tick(DeltaSeconds);
  const ASCPOVGameMode* Mode = Cast<ASCPOVGameMode>(GetWorld()->GetAuthGameMode());
- if (bDying || !Mode || !Mode->IsRoundActive()) { GetCharacterMovement()->StopMovementImmediately(); return; }
+ if(bDying)
+ {
+  DeathTime+=DeltaSeconds;
+  const float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.8f,0.f,1.f));
+  GetMesh()->SetRelativeRotation(MeshRotation+FRotator(0,0,Species==1?82.f*T:24.f*T));
+  GetMesh()->SetRelativeLocation(MeshRest+FVector(0,0,-(Species==1?25.f:12.f)*T));
+  if(DeathTime>.85f) { GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false); }
+  return;
+ }
+ HitReact=FMath::Max(0.f,HitReact-DeltaSeconds);
+ GetMesh()->SetRelativeLocation(MeshRest+FVector(-8.f*FMath::Sin(HitReact/.18f*PI),0,0));
+ if (!Mode || !Mode->IsRoundActive()) { GetCharacterMovement()->StopMovementImmediately(); return; }
  AActor* Target = UGameplayStatics::GetPlayerPawn(this,0);
  if(!Target) return;
  float Nearest = FVector::DistSquared2D(Target->GetActorLocation(),GetActorLocation());
@@ -182,29 +197,54 @@ void ASCZergling::Tick(float DeltaSeconds)
   LaunchCharacter(Steering*650.f+FVector(0,0,330.f),true,true);
   LeapCooldown=FMath::FRandRange(2.6f,4.5f);
  }
- if(Species==1 && Distance<1400 && CanSee && AttackCooldown<=0)
+ if(AttackWindup>0.f)
  {
-  const FVector Origin=GetActorLocation()+Direction*100.f;
-  FActorSpawnParameters Params; Params.Owner=this;
-  Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-  if(ASCSpine* Spine=GetWorld()->SpawnActor<ASCSpine>(ASCSpine::StaticClass(),Origin,(Target->GetActorLocation()-Origin).Rotation(),Params))
-   Spine->Velocity=(Target->GetActorLocation()-Origin).GetSafeNormal()*1100.f;
-  AttackCooldown=1.6f; AttackVisualTime=.55f;
+  GetCharacterMovement()->StopMovementImmediately();
+  ConsumeMovementInputVector();
+  AttackWindup-=DeltaSeconds;
+  if(AttackWindup<=0.f && AttackTarget.IsValid())
+  {
+   AActor* Victim=AttackTarget.Get();
+   const FVector ToVictim=Victim->GetActorLocation()-GetActorLocation();
+   FHitResult Contact;
+   const bool Wall=GetWorld()->LineTraceSingleByChannel(Contact,GetActorLocation(),Victim->GetActorLocation(),ECC_Visibility,SightParams);
+   if(!Wall || Contact.GetActor()==Victim)
+   {
+    if(Species==1)
+    {
+     const FVector Origin=GetActorLocation()+ToVictim.GetSafeNormal2D()*65.f+FVector(0,0,35.f);
+     FActorSpawnParameters Params; Params.Owner=this;
+     Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+     if(ASCSpine* Spine=GetWorld()->SpawnActor<ASCSpine>(ASCSpine::StaticClass(),Origin,ToVictim.Rotation(),Params))
+      Spine->Velocity=(Victim->GetActorLocation()-Origin).GetSafeNormal()*1000.f;
+     ASCCombatFX::Emit(GetWorld(),Origin,ToVictim,2);
+    }
+    else if(ToVictim.Size2D()<(Species==2?270.f:130.f) && FMath::Abs(ToVictim.Z)<200.f)
+     UGameplayStatics::ApplyDamage(Victim,Species==2?30.f:9.f,GetController(),this,nullptr);
+   }
+   AttackTarget.Reset();
+  }
  }
- else if(Species!=1 && Distance<(Species==2?260.f:115.f) && VerticalGap<240 && CanSee && AttackCooldown<=0)
+ else if(AttackCooldown<=0.f && CanSee && VerticalGap<240.f && Distance<(Species==1?1400.f:Species==2?260.f:115.f))
  {
-  UGameplayStatics::ApplyDamage(Target,Species==2?30.f:9.f,GetController(),this,nullptr);
-  AttackCooldown=Species==2?1.5f:.85f; AttackVisualTime=.55f;
+  AttackTarget=Target;
+  AttackWindup=Species==1?.3f:Species==2?.4f:.22f;
+  AttackCooldown=Species==1?1.6f:Species==2?1.5f:.85f;
+  AttackVisualTime=AttackAnimation?AttackAnimation->GetPlayLength():.65f;
+  if(AttackAnimation) GetMesh()->PlayAnimation(AttackAnimation,false);
+  CurrentVisualState=2;
+  SetActorRotation(Direction.Rotation());
  }
+
 }
 ASCSpine::ASCSpine()
 {
  PrimaryActorTick.bCanEverTick=true;
  UStaticMeshComponent* Visual=CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Spine"));
  SetRootComponent(Visual);
- static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+ static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
  Visual->SetStaticMesh(Cube.Object);
- Visual->SetRelativeScale3D(FVector(.4f,.035f,.035f));
+ Visual->SetRelativeScale3D(FVector(.30f,.14f,.14f));
  Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 void ASCSpine::Tick(float DeltaSeconds)
@@ -212,6 +252,14 @@ void ASCSpine::Tick(float DeltaSeconds)
  Super::Tick(DeltaSeconds);
  const ASCPOVGameMode* Mode=Cast<ASCPOVGameMode>(GetWorld()->GetAuthGameMode());
  if(!Mode || !Mode->IsRoundActive() || (RemainingLife-=DeltaSeconds)<=0) { Destroy(); return; }
+ if(auto* Visual=Cast<UStaticMeshComponent>(GetRootComponent()))
+ {
+  if(!Visual->GetMaterial(0) || !Visual->GetMaterial(0)->IsA<UMaterialInstanceDynamic>())
+   if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_Prototype.M_Prototype")))
+   { auto* M=UMaterialInstanceDynamic::Create(Base,this); M->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.12,1,.008)); M->SetScalarParameterValue(TEXT("Glow"),3.f); Visual->SetMaterial(0,M); }
+ }
+ TrailCooldown-=DeltaSeconds;
+ if(TrailCooldown<=0) { ASCCombatFX::Emit(GetWorld(),GetActorLocation(),-Velocity,4); TrailCooldown=.04f; }
  const FVector Start=GetActorLocation(), End=Start+Velocity*DeltaSeconds;
  FCollisionQueryParams Params(SCENE_QUERY_STAT(SpineHit),false,this);
  Params.AddIgnoredActor(GetOwner());
@@ -220,6 +268,7 @@ void ASCSpine::Tick(float DeltaSeconds)
  {
   if(Cast<ASCMarine>(Hit.GetActor()) || Cast<ASCFirebat>(Hit.GetActor()))
    UGameplayStatics::ApplyDamage(Hit.GetActor(),12.f,nullptr,GetOwner(),nullptr);
+  ASCCombatFX::Emit(GetWorld(),Hit.ImpactPoint,Hit.ImpactNormal,2);
   Destroy();
  }
  else SetActorLocation(End);
@@ -229,13 +278,29 @@ float ASCZergling::TakeDamage(float Damage, FDamageEvent const& Event, AControll
  if (bDying || Damage <= 0.f) return 0.f;
  const float Applied = FMath::Min(Health, Damage);
  Health -= Applied;
+ HitReact=.18f;
+ FVector Point=GetActorLocation(), Normal=Causer?(Point-Causer->GetActorLocation()).GetSafeNormal():FVector::UpVector;
+ if(Event.IsOfType(FPointDamageEvent::ClassID))
+ { const auto& Hit=static_cast<const FPointDamageEvent&>(Event); Point=Hit.HitInfo.ImpactPoint; Normal=Hit.HitInfo.ImpactNormal; }
+ ASCCombatFX::Emit(GetWorld(),Point,Normal,0);
  if (Health <= 0.f)
  {
   bDying = true;
+  AttackTarget.Reset(); AttackWindup=0;
+  GetCharacterMovement()->StopMovementImmediately();
+  GetCharacterMovement()->DisableMovement();
+  SetActorEnableCollision(false);
+  GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+  GetMesh()->bPauseAnims=true;
+  // Settle airborne kills onto the world rather than leaving floating corpses.
+  FHitResult Floor; FCollisionQueryParams Q(SCENE_QUERY_STAT(CorpseFloor),false,this);
+  FCollisionObjectQueryParams O(ECC_WorldStatic);
+  if(GetWorld()->LineTraceSingleByObjectType(Floor,GetActorLocation(),GetActorLocation()-FVector(0,0,3000),O,Q))
+   SetActorLocation(Floor.ImpactPoint+FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight()));
   if (Instigator)
    if (ASCMarine* Marine = Cast<ASCMarine>(Instigator->GetPawn())) Marine->AddKill();
   if (ASCPOVGameMode* Mode = Cast<ASCPOVGameMode>(GetWorld()->GetAuthGameMode())) Mode->NotifyEnemyKilled();
-  Destroy();
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_CORPSE species=%d"),Species);
  }
  return Applied;
 }

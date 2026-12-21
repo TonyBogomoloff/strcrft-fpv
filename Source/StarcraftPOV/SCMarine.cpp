@@ -1,4 +1,6 @@
 #include "SCMarine.h"
+#include "SCCombatFX.h"
+#include "GameFramework/Controller.h"
 #include "SCPOVGameMode.h"
 #include "Engine/World.h"
 #include "Engine/StaticMesh.h"
@@ -16,7 +18,7 @@
 
 ASCMarine::ASCMarine()
 {
- PrimaryActorTick.bCanEverTick = false;
+ PrimaryActorTick.bCanEverTick = true;
  GetCapsuleComponent()->InitCapsuleSize(40.f, 92.f);
  GetCharacterMovement()->MaxWalkSpeed = 420.f;
  GetCharacterMovement()->JumpZVelocity = 440.f;
@@ -112,6 +114,14 @@ void ASCMarine::BeginPlay()
    }
   }
  }
+ GunRest=Gun->GetRelativeLocation();
+}
+void ASCMarine::Tick(float Dt)
+{
+ Super::Tick(Dt);
+ Recoil=FMath::FInterpTo(Recoil,0.f,Dt,13.f);
+ Gun->SetRelativeLocation(GunRest+FVector(-Recoil*3.f,0,Recoil*.5f));
+ Gun->SetRelativeRotation(FRotator(Recoil*2.f,0,0));
 }
 bool ASCMarine::CanAct() const
 {
@@ -189,6 +199,7 @@ void ASCMarine::Fire()
  if (bReloading) return;
  if (Ammo <= 0) { Reload(); return; }
  --Ammo;
+ Recoil=FMath::Min(Recoil+1.f,2.f);
  const FVector Start = Camera->GetComponentLocation();
  const FVector End = Start + Camera->GetForwardVector() * 12000.f;
  FHitResult Hit;
@@ -196,6 +207,8 @@ void ASCMarine::Fire()
  const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params);
  const FVector Target = bHit ? Hit.ImpactPoint : End;
  DrawDebugLine(GetWorld(), Gun->GetComponentLocation() + Camera->GetForwardVector() * 30.f, Target, FColor(255, 195, 70), false, .055f, 0, 2.f);
+ ASCCombatFX::Emit(GetWorld(),Gun->GetComponentLocation()+Camera->GetForwardVector()*45.f,Camera->GetForwardVector(),3);
+ if(Controller) { FRotator R=Controller->GetControlRotation(); R.Pitch=FMath::ClampAngle(R.Pitch+.65f,-85.f,85.f); R.Yaw+=FMath::FRandRange(-.16f,.16f); Controller->SetControlRotation(R); }
  if (bHit)
  {
   DrawDebugPoint(GetWorld(), Target, 8.f, FColor::Orange, false, .15f);

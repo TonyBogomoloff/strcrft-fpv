@@ -22,6 +22,12 @@ private:
  UPROPERTY() TObjectPtr<class UAnimSequence> WalkAnimation;
  UPROPERTY() TObjectPtr<class UAnimSequence> AttackAnimation;
  UPROPERTY() TObjectPtr<class UAnimSequence> StandAnimation;
+ FVector MeshRest;
+ FRotator MeshRotation;
+ float HitReact=0.f;
+ float DeathTime=0.f;
+ float AttackWindup=0.f;
+ TWeakObjectPtr<AActor> AttackTarget;
  float AttackVisualTime = 0.f;
  int32 CurrentVisualState = -1;
  float StuckTime = 0.f;
@@ -41,4 +47,5 @@ public:
  FVector Velocity = FVector::ZeroVector;
 private:
  float RemainingLife = 3.f;
+ float TrailCooldown=0.f;
 };

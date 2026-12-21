@@ -10,6 +10,7 @@ class STARCRAFTPOV_API ASCMarine : public ACharacter
  GENERATED_BODY()
 public:
  ASCMarine();
+ virtual void Tick(float DeltaSeconds) override;
  virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
  virtual float TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer) override;
  float GetHealth() const { return Health; }
@@ -27,6 +28,8 @@ protected:
 private:
  UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
  UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Gun;
+ FVector GunRest;
+ float Recoil=0.f;
  float Health = 100.f;
  int32 Ammo = 30;
  int32 ReserveAmmo = 900;

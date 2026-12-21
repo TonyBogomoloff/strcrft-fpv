@@ -24,6 +24,10 @@ private:
  float Health = 240.f;
  float PulseCooldown = 0.f;
  float FlameTime = 0.f;
+ float EmitCooldown=0.f;
+ float DeathTime=0.f;
+ FVector DeathMeshLocation;
+ FRotator DeathMeshRotation;
  void SetFlamesVisible(bool bVisible);
  void FireCone();
  void SetCombatAnimation(bool bAttacking);

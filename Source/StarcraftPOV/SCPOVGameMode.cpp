@@ -295,9 +295,9 @@ void ASCPOVGameMode::BeginPlay()
 }
 void ASCPOVGameMode::SpawnWave()
 {
- Ultralisks.RemoveAll([](const TWeakObjectPtr<AActor>& Enemy){ return !Enemy.IsValid(); });
+ Ultralisks.RemoveAll([](const TWeakObjectPtr<AActor>& Enemy){ const ASCZergling* Zerg=Cast<ASCZergling>(Enemy.Get()); return !Zerg || Zerg->GetHealth()<=0.f; });
  int32 Active=0;
- for(TActorIterator<ASCZergling> It(GetWorld());It;++It) ++Active;
+ for(TActorIterator<ASCZergling> It(GetWorld());It;++It) if(It->GetHealth()>0.f) ++Active;
  int32 Count=FMath::Min(18-Active,3+static_cast<int32>(Elapsed/35));
  for(int32 Index=0;Index<Count;++Index)
  {
@@ -460,11 +460,15 @@ void ASCPOVGameMode::TickSmokeChecks(float DeltaSeconds)
   ASCZergling* Target=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(6500,6000,ASCPOVTerrain::HeightAt(6500,6000)+180.f),FRotator::ZeroRotator,Params);
   if(!Check(Target!=nullptr,TEXT("could not spawn damage target"))) return;
   Target->SetSpecies(0);
+  SmokeCorpse=Target;
   const int32 BeforeKills=Kills;
   const int32 BeforeMarineKills=Marine->GetKills();
   FDamageEvent DamageEvent;
   Target->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine);
   if(!Check(Kills==BeforeKills+1 && Marine->GetKills()==BeforeMarineKills+1,TEXT("lethal damage must award exactly one kill"))) return;
+  if(!Check(IsValid(Target) && Target->GetHealth()==0.f && !Target->GetActorEnableCollision(),TEXT("corpse must remain without blocking collision"))) return;
+  Target->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine);
+  if(!Check(Kills==BeforeKills+1 && Marine->GetKills()==BeforeMarineKills+1,TEXT("corpse damage must not award another kill"))) return;
   ASCZergling* Hydra=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(6200,6000,ASCPOVTerrain::HeightAt(6200,6000)+180.f),FRotator::ZeroRotator,Params);
   ASCZergling* Ultra=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(5900,6000,ASCPOVTerrain::HeightAt(5900,6000)+200.f),FRotator::ZeroRotator,Params);
   bool bSpeciesValid=Hydra && Ultra;
@@ -478,6 +482,7 @@ void ASCPOVGameMode::TickSmokeChecks(float DeltaSeconds)
  if(!bSmokePassed && GetWorld()->GetTimeSeconds()-SmokeStimStartedAt>=8.2)
  {
   if(!Check(Marine && Marine->GetStimTimeRemaining()<=0.f && FMath::IsNearlyEqual(Marine->GetCharacterMovement()->MaxWalkSpeed,420.f),TEXT("stim expiration must restore normal movement speed"))) return;
+  if(!Check(SmokeCorpse.IsValid() && SmokeCorpse->GetHealth()==0.f && !SmokeCorpse->IsActorTickEnabled(),TEXT("settled corpse must persist after eight seconds"))) return;
   bSmokePassed=true;
   UE_LOG(LogTemp,Display,TEXT("SCPOV_SMOKE_PASS input_W_mouse_F stim damage kills species expiration"));
  }
@@ -517,6 +522,26 @@ void ASCPOVGameMode::TickCaptureTour(float DeltaSeconds)
   FScreenshotRequest::RequestScreenshot(Filename,true,false);
   UE_LOG(LogTemp,Display,TEXT("SCPOV_TOUR_CAPTURE %s"),*Filename);
  };
+ if(FParse::Param(FCommandLine::Get(),TEXT("SCPOVCombatCapture")))
+ {
+  if(CaptureTourStage==0 && CaptureTourElapsed>=1.f)
+  {
+   View(650,-1100,-9,150);
+   FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+   for(int32 I=0;I<5;++I)
+   {
+    float X=I==4?850.f:200.f+I*90.f, Y=I==4?200.f:-570.f+I*80.f;
+    auto* Z=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(X,Y,ASCPOVTerrain::HeightAt(X,Y)+110.f),FRotator::ZeroRotator,Params);
+    if(Z) Z->SetSpecies(I==4?1:0);
+   }
+   ++CaptureTourStage;
+  }
+  else if(CaptureTourStage==1 && CaptureTourElapsed>=2.f) { Capture(TEXT("combat_flames.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==2 && CaptureTourElapsed>=3.f) { Capture(TEXT("combat_acid.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==3 && CaptureTourElapsed>=5.f) { Capture(TEXT("combat_corpses.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==4 && CaptureTourElapsed>=6.f) { bCaptureTour=false; FPlatformMisc::RequestExitWithStatus(false,0); }
+  return;
+ }
  switch(CaptureTourStage)
  {
   case 0: if(CaptureTourElapsed>=2.f) { View(0,0,-8,0); ++CaptureTourStage; } break;

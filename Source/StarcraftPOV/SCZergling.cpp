@@ -318,6 +318,8 @@ void ASCZergling::Tick(float DeltaSeconds)
   {
    ++AttackEventCount;
    AActor* Victim=AttackTarget.Get();
+   const ACharacter* VictimCharacter=Cast<ACharacter>(Victim);
+   const float VictimReach=VictimCharacter?FMath::Max(0.f,VictimCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius()-40.f):0.f;
    const FVector ToVictim=Victim->GetActorLocation()-GetActorLocation();
    FHitResult Contact;
    const bool Wall=GetWorld()->LineTraceSingleByChannel(Contact,GetActorLocation(),Victim->GetActorLocation(),ECC_Visibility,SightParams);
@@ -332,7 +334,7 @@ void ASCZergling::Tick(float DeltaSeconds)
       Spine->Velocity=(Victim->GetActorLocation()-Origin).GetSafeNormal()*1000.f;
      ASCCombatFX::Emit(GetWorld(),Origin,ToVictim,2);
     }
-    else if(ToVictim.Size2D()<(Species==2?270.f:130.f)+ExtraReach && FMath::Abs(ToVictim.Z)<200.f+ExtraReach)
+    else if(ToVictim.Size2D()<(Species==2?270.f:130.f)+VictimReach && FMath::Abs(ToVictim.Z)<200.f+VictimReach)
      UGameplayStatics::ApplyDamage(Victim,Species==2?30.f:9.f,GetController(),this,nullptr);
    }
    AttackTarget.Reset();

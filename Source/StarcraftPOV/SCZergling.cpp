@@ -122,8 +122,8 @@ void ASCZergling::Tick(float DeltaSeconds)
  {
   DeathTime+=DeltaSeconds;
   const float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.8f,0.f,1.f));
-  GetMesh()->SetRelativeRotation(MeshRotation+FRotator(0,0,Species==1?82.f*T:24.f*T));
-  GetMesh()->SetRelativeLocation(MeshRest+FVector(0,0,-(Species==1?25.f:12.f)*T));
+  GetMesh()->SetRelativeRotation(MeshRotation+FRotator(0,0,Species==1?82.f*T:58.f*T+9.f*FMath::Sin(PI*T)));
+  GetMesh()->SetRelativeLocation(MeshRest+FVector(0,0,-(Species==1?12.f:6.f)*T+6.f*FMath::Sin(PI*T)));
   if(DeathTime>.85f) { GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false); }
   return;
  }

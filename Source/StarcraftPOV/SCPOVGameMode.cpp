@@ -151,6 +151,7 @@ void ASCPOVGameMode::BuildOutpost()
  FActorSpawnParameters AllyParams;
  AllyParams.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
  GetWorld()->SpawnActor<ASCFirebat>(ASCFirebat::StaticClass(),FVector(-100,-620,100),FRotator(0,-25,0),AllyParams);
+ GetWorld()->SpawnActor<ASCRifleAlly>(ASCRifleAlly::StaticClass(),FVector(150,0,140),FRotator::ZeroRotator,AllyParams);
  GetWorld()->SpawnActor<ASCFirebat>(ASCFirebat::StaticClass(),FVector(-100,620,100),FRotator(0,25,0),AllyParams);
  // Scattered perimeter rocks and a landing pad on the east side.
  FRandomStream Random(1701);

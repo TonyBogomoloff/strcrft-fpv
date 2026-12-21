@@ -7,7 +7,7 @@ is delayed 0.22 seconds, ultralisk damage 0.4 seconds, and hydralisk projectiles
 seconds. Impact checks re-evaluate range and cover; movement and dodging still matter.
 
 Hydralisks fire green emissive acid with a droplet trail and contact splash. Firebats
-emit two expanding, rising, noise-eroded additive flame jets; particles stop at static
+emit two animated ribbons with embers and faint smoke. Jets stop at static
 cover. Cone damage retains its existing occlusion and rate controls.
 
 Zerg and firebat bodies remain until the level ends. Death disables collision and AI;

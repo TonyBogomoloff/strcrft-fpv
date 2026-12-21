@@ -47,7 +47,7 @@ void ASCPOVHUD::DrawHUD()
  for(TActorIterator<ASCFirebat> It(GetWorld());It;++It) if(It->GetHealth()>0) ++Allies;
  const float SquadX=W-Margin-250.f*UI;
  DrawRect(Panel,SquadX,Margin,250.f*UI,65.f*UI);
- Label(FString::Printf(TEXT("FIREBATS  %d / 2"),Allies),SquadX+14.f*UI,Margin+10.f*UI,White,18.f);
+ Label(FString::Printf(TEXT("ALLIES  %d / 3"),Allies),SquadX+14.f*UI,Margin+10.f*UI,White,18.f);
  Label(TEXT("BUNKER // WEST"),SquadX+14.f*UI,Margin+38.f*UI,Muted,15.f);
  if(Marine)
  {

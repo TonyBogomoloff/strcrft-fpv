@@ -40,6 +40,11 @@ private:
  UPROPERTY() TObjectPtr<class UAnimSequence> BodyCurrent;
  bool bTopDown=false;
  float CameraBlend=0.f;
+ float CameraDistance=1900.f;
+ float TargetCameraDistance=1900.f;
+ void ZoomCamera(float Steps);
+ void ZoomIn() { ZoomCamera(1.f); }
+ void ZoomOut() { ZoomCamera(-1.f); }
  float SavedPitch=0.f;
  float AttackPoseTime=0.f;
  void GetShot(FVector& Start,FVector& Direction) const;

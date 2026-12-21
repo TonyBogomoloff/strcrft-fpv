@@ -202,7 +202,8 @@ void ASCMarine::Tick(float Dt)
  CameraBlend=FMath::FInterpConstantTo(CameraBlend,bTopDown?1.f:0.f,Dt,2.f);
  const float Blend=FMath::SmoothStep(0.f,1.f,CameraBlend);
  const FRotator TopRotation(-58.f,0,0);
- const FVector TopLocation=GetActorLocation()-TopRotation.Vector()*1900.f;
+ CameraDistance=FMath::FInterpTo(CameraDistance,TargetCameraDistance,Dt,10.f);
+ const FVector TopLocation=GetActorLocation()-TopRotation.Vector()*CameraDistance;
  TacticalCamera->SetWorldLocation(FMath::Lerp(Camera->GetComponentLocation(),TopLocation,Blend));
  TacticalCamera->SetWorldRotation(FQuat::Slerp(Camera->GetComponentQuat(),TopRotation.Quaternion(),Blend));
  TacticalCamera->SetFieldOfView(FMath::Lerp(95.f,60.f,Blend));
@@ -231,6 +232,8 @@ void ASCMarine::SetupPlayerInputComponent(UInputComponent* Input)
  Input->BindAction("Fire", IE_Pressed, this, &ASCMarine::StartFire);
  Input->BindAction("Fire", IE_Released, this, &ASCMarine::StopFire);
  Input->BindAction("Reload", IE_Pressed, this, &ASCMarine::Reload);
+ Input->BindAction("CameraZoomIn", IE_Pressed, this, &ASCMarine::ZoomIn);
+ Input->BindAction("CameraZoomOut", IE_Pressed, this, &ASCMarine::ZoomOut);
  Input->BindAction("ToggleCamera", IE_Pressed, this, &ASCMarine::ToggleCamera);
  Input->BindAction("Stim", IE_Pressed, this, &ASCMarine::ActivateStim);
 }
@@ -360,6 +363,11 @@ void ASCMarine::EndPlay(const EEndPlayReason::Type Reason)
  Super::EndPlay(Reason);
 }
 
+void ASCMarine::ZoomCamera(float Steps)
+{
+ if(!bTopDown || bDead) return;
+ TargetCameraDistance=FMath::Clamp(TargetCameraDistance-Steps*160.f,800.f,3600.f);
+}
 void ASCMarine::ToggleCamera()
 {
  if(bDead || !Controller) return;
@@ -460,10 +468,24 @@ void ASCMarine::TickCameraChecks(float Dt)
   if(!Check(Target->GetHealth()==Before-25.f,TEXT("cover must block assisted shots"))) return;
   Wall->Destroy(); Target->Destroy(); SetActorLocation(OldPosition);
   FScreenshotRequest::RequestScreenshot(TEXT("camera_top_down.png"),true,false);
+  Key(EKeys::MouseScrollUp,IE_Pressed); Key(EKeys::MouseScrollUp,IE_Released);
   CameraCheckStage=2; CameraCheckTime=0;
  }
  else if(CameraCheckStage==2 && CameraCheckTime>.5f)
  {
+  if(!Check(TargetCameraDistance==1740.f && CameraDistance<1760.f,TEXT("wheel up must smoothly zoom overhead camera in"))) return;
+  ZoomCamera(1000.f);
+  if(!Check(TargetCameraDistance==800.f,TEXT("near zoom limit"))) return;
+  ZoomCamera(-1000.f);
+  if(!Check(TargetCameraDistance==3600.f,TEXT("far zoom limit"))) return;
+  TargetCameraDistance=1740.f;
+  Key(EKeys::MouseScrollDown,IE_Pressed); Key(EKeys::MouseScrollDown,IE_Released);
+  CameraCheckStage=6; CameraCheckTime=0;
+ }
+ else if(CameraCheckStage==6 && CameraCheckTime>.5f)
+ {
+  if(!Check(TargetCameraDistance==1900.f && CameraDistance>1880.f,TEXT("wheel down must smoothly zoom out"))) return;
+  ZoomIn(); // This distance must survive the FPS round trip.
   Key(EKeys::V,IE_Pressed); Key(EKeys::V,IE_Released);
   CameraCheckStage=3; CameraCheckTime=0;
  }
@@ -471,11 +493,15 @@ void ASCMarine::TickCameraChecks(float Dt)
  {
   if(!Check(!bTopDown && CameraBlend==0.f && Camera->IsActive() && GetMesh()->bHiddenInGame && !Gun->bHiddenInGame && FMath::IsNearlyEqual(FRotator::NormalizeAxis(PC->GetControlRotation().Pitch),-17.f),TEXT("V must restore first person, weapon and saved pitch"))) return;
   FScreenshotRequest::RequestScreenshot(TEXT("camera_first_person.png"),true,false);
+  Key(EKeys::MouseScrollUp,IE_Pressed); Key(EKeys::MouseScrollUp,IE_Released);
   CameraCheckStage=4; CameraCheckTime=0;
  }
  else if(CameraCheckStage==4 && CameraCheckTime>.5f)
  {
-  UE_LOG(LogTemp,Display,TEXT("SCPOV_CAMERA_PASS toggle movement elevation cover recoil restore"));
+  if(!Check(TargetCameraDistance==1740.f,TEXT("FPS wheel must not change saved zoom"))) return;
+  ToggleCamera();
+  if(!Check(TargetCameraDistance==1740.f,TEXT("returning overhead must preserve zoom"))) return;
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_CAMERA_PASS toggle movement elevation cover recoil restore wheel limits persistence"));
   FPlatformMisc::RequestExitWithStatus(false,0); CameraCheckStage=5;
  }
  if(CameraCheckTime>15.f) Check(false,TEXT("camera check timeout"));

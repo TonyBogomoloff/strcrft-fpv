@@ -3,6 +3,7 @@
 #include "GameFramework/GameModeBase.h"
 #include "SCPOVGameMode.generated.h"
 
+class ACharacter;
 UCLASS()
 class STARCRAFTPOV_API ASCPOVGameMode : public AGameModeBase
 {
@@ -20,8 +21,18 @@ public:
  FVector GetExtractionLocation() const { return FVector(2200.f, 0.f, 120.f); }
 private:
  void BuildOutpost();
+ float PlayDropshipAnimation(const TCHAR* Name,bool bLoop);
+ void TickDropshipDeparture(float DeltaSeconds);
  void SpawnWave();
  void TickSmokeChecks(float DeltaSeconds);
+ void TickAnimationChecks(float DeltaSeconds);
+ bool bAnimationChecks=false;
+ int32 AnimationCheckStage=0;
+ float AnimationCheckElapsed=0.f;
+ TArray<TWeakObjectPtr<class ASCZergling>> AnimationCheckZerg;
+ TArray<TWeakObjectPtr<class ASCFirebat>> AnimationCheckAllies;
+ TArray<TWeakObjectPtr<AActor>> AnimationCheckDummies;
+ TSet<AActor*> ObservedAnimationAttacks;
  void TickCaptureTour(float DeltaSeconds);
  bool bCaptureTour = false;
  float CaptureTourElapsed = 0.f;
@@ -40,6 +51,10 @@ private:
  double SmokeInputStartedAt = 0.0;
  FVector SmokeInputPosition = FVector::ZeroVector;
  TWeakObjectPtr<class ASCZergling> SmokeCorpse;
+ TArray<TWeakObjectPtr<ACharacter>> SmokeCorpses;
+ double SmokeReloadStartedAt=0.0;
+ bool bSmokeReloadSeen=false;
+ bool bSmokeReloadDone=false;
  AActor* AddBlock(const FVector& Position, const FVector& Scale, const FRotator& Rotation, bool bSphere = false, bool bCollision = true);
  float RoundDuration = 180.f;
  bool bNoEnemies = false;
@@ -51,4 +66,9 @@ private:
  int32 RoundState = 0;
  TArray<TWeakObjectPtr<AActor>> Ultralisks;
  UPROPERTY() TObjectPtr<AActor> Dropship;
+ UPROPERTY() TObjectPtr<class USkeletalMeshComponent> DropshipVisual;
+ int32 DropshipAnimationState=0;
+ float DropshipAnimationTime=0.f;
+ float DropshipTransitionDuration=0.f;
+ uint8 DropshipAnimationMask=0;
 };

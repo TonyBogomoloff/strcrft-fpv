@@ -21,6 +21,7 @@ public:
  float GetStimTimeRemaining() const;
  float GetStimCooldownRemaining() const;
  void ActivateStim();
+ FName GetViewAnimationState() const { return ViewAnimationState; }
  void AddKill() { ++Kills; }
 protected:
  virtual void BeginPlay() override;
@@ -29,6 +30,18 @@ private:
  UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
  UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Gun;
  FVector GunRest;
+ FVector CameraRest;
+ FVector ViewOffset=FVector::ZeroVector;
+ FRotator ViewRotation=FRotator::ZeroRotator;
+ FName ViewAnimationState=TEXT("Idle");
+ float ViewPhase=0.f;
+ float ReloadViewTime=0.f;
+ float StimViewTime=0.f;
+ float HitViewTime=0.f;
+ float LandingViewTime=0.f;
+ float DeathViewTime=0.f;
+ FRotator DeathCameraStart=FRotator::ZeroRotator;
+ bool bViewWasFalling=false;
  float Recoil=0.f;
  float Health = 100.f;
  int32 Ammo = 30;

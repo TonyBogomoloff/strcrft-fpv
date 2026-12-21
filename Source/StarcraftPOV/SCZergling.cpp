@@ -7,6 +7,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimSingleNodeInstance.h"
 #include "DrawDebugHelpers.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -64,6 +65,7 @@ void ASCZergling::BeginPlay()
 }
 void ASCZergling::SetSpecies(int32 Value)
 {
+ if(bDying) return;
  Species = FMath::Clamp(Value, 0, 2);
  Health = GetMaxHealth();
  GetCharacterMovement()->MaxWalkSpeed = Species == 2 ? 210.f : Species == 1 ? 220.f : 300.f;
@@ -110,9 +112,84 @@ void ASCZergling::LoadOriginalModel()
  WalkAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Walk.Walk")));
  AttackAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Attack.Attack")));
  StandAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Stand.Stand")));
+ auto Optional=[&](const TCHAR* Name) { return LoadObject<UAnimSequence>(nullptr,*(Folder+Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet); };
+ AttackVariants.Reset();
+ for(const TCHAR* Name:{TEXT("Attack"),TEXT("Attack01"),TEXT("Attack02")})
+  if(UAnimSequence* Clip=Optional(Name)) AttackVariants.Add(Clip);
+ FidgetAnimation=Optional(TEXT("Fidget"));
+ VictoryAnimation=Optional(TEXT("StandVictory"));
+ DeathAnimation=Optional(TEXT("Death"));
+ SpawnAnimation=Optional(TEXT("Unburrow"));
+ CurrentAnimation=nullptr; AnimationState=NAME_None;
+ SpawnRemaining=SpawnAnimation?FMath::Clamp(SpawnAnimation->GetPlayLength(),.1f,1.5f):0.f;
+ if(SpawnRemaining>0) PlayVisual(TEXT("Spawn"),SpawnAnimation,false,SpawnRemaining);
  MeshRest=GetMesh()->GetRelativeLocation();
  MeshRotation=GetMesh()->GetRelativeRotation();
- CurrentVisualState=-1;
+}
+void ASCZergling::PlayVisual(FName State,UAnimSequence* Clip,bool bLoop,float Duration)
+{
+ if(AnimationState==State && CurrentAnimation==Clip) return;
+ AnimationState=State; CurrentAnimation=Clip;
+ if(!Clip) return;
+ GetMesh()->bPauseAnims=false;
+ GetMesh()->SetComponentTickEnabled(true);
+ GetMesh()->PlayAnimation(Clip,bLoop);
+ if(UAnimSingleNodeInstance* Instance=GetMesh()->GetSingleNodeInstance())
+  Instance->SetPlayRate(Duration>0.f?Clip->GetPlayLength()/Duration:1.f);
+}
+void ASCZergling::UpdateLocomotion(float DeltaSeconds)
+{
+ if(AttackVisualTime>0.f || SpawnRemaining>0.f) return;
+ if(GetVelocity().Size2D()>15.f)
+ {
+  IdleTime=0; FidgetRemaining=0;
+  PlayVisual(TEXT("Walk"),WalkAnimation,true);
+  return;
+ }
+ IdleTime+=DeltaSeconds;
+ if(FidgetRemaining>0.f)
+ {
+  FidgetRemaining=FMath::Max(0.f,FidgetRemaining-DeltaSeconds);
+  if(FidgetRemaining>0.f) return;
+  IdleTime=0; PlayVisual(TEXT("Idle"),StandAnimation,true); return;
+ }
+ if(FidgetAnimation && IdleTime>=6.f)
+ {
+  IdleTime=0; FidgetRemaining=FMath::Clamp(FidgetAnimation->GetPlayLength(),.1f,4.f);
+  PlayVisual(TEXT("Fidget"),FidgetAnimation,false,FidgetRemaining);
+ }
+ else PlayVisual(TEXT("Idle"),StandAnimation,true);
+}
+void ASCZergling::StartDeathAnimation()
+{
+ UAnimSequence* Clip=DeathAnimation;
+ if(Species!=2)
+ {
+  const FString Unit=Species==1?TEXT("HydraliskDeath"):TEXT("ZerglingDeath");
+  const FString Folder=TEXT("/Game/Imported/SC2/")+Unit+TEXT("/");
+  USkeletalMesh* DeathMesh=LoadObject<USkeletalMesh>(nullptr,*(Folder+Unit+TEXT(".")+Unit),nullptr,LOAD_NoWarn|LOAD_Quiet);
+  TArray<UAnimSequence*> CompatibleDeaths;
+  if(DeathMesh) for(int32 Variant=0;Variant<=5;++Variant)
+  {
+   const FString Name=Variant==0?TEXT("Death"):FString::Printf(TEXT("Death%02d"),Variant);
+   UAnimSequence* Candidate=LoadObject<UAnimSequence>(nullptr,*(Folder+Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet);
+   if(Candidate && Candidate->GetSkeleton()==DeathMesh->GetSkeleton()) CompatibleDeaths.Add(Candidate);
+  }
+  UAnimSequence* DeathClip=CompatibleDeaths.Num()?CompatibleDeaths[FMath::RandRange(0,CompatibleDeaths.Num()-1)]:nullptr;
+  // Death models use their own skeleton; never play their sequence on the living mesh.
+  if(DeathMesh && DeathClip && DeathClip->GetSkeleton()==DeathMesh->GetSkeleton())
+  {
+   GetMesh()->SetSkeletalMesh(DeathMesh);
+   Clip=DeathClip;
+  }
+ }
+ bOriginalDeath=Clip && GetMesh()->GetSkeletalMeshAsset() && Clip->GetSkeleton()==GetMesh()->GetSkeletalMeshAsset()->GetSkeleton();
+ DeathPoseTime=bOriginalDeath?FMath::Min(Species==2?4.f:3.f,Clip->GetPlayLength()):0.f;
+ DeathDuration=bOriginalDeath?FMath::Clamp(DeathPoseTime,.1f,6.f):.85f;
+ PlayVisual(TEXT("Death"),bOriginalDeath?Clip:nullptr,false);
+ if(bOriginalDeath) if(UAnimSingleNodeInstance* Instance=GetMesh()->GetSingleNodeInstance()) Instance->SetPlayRate(DeathPoseTime/DeathDuration);
+ if(!bOriginalDeath) GetMesh()->bPauseAnims=true;
+ SetLifeSpan(FMath::Max(30.f,DeathDuration+20.f));
 }
 void ASCZergling::Tick(float DeltaSeconds)
 {
@@ -121,17 +198,52 @@ void ASCZergling::Tick(float DeltaSeconds)
  if(bDying)
  {
   DeathTime+=DeltaSeconds;
-  const float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.8f,0.f,1.f));
-  GetMesh()->SetRelativeRotation(MeshRotation+FRotator(0,0,Species==1?82.f*T:58.f*T+9.f*FMath::Sin(PI*T)));
-  GetMesh()->SetRelativeLocation(MeshRest+FVector(0,0,-(Species==1?12.f:6.f)*T+6.f*FMath::Sin(PI*T)));
-  if(DeathTime>.85f) { GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false); }
+  if(!bOriginalDeath)
+  {
+   const float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.8f,0.f,1.f));
+   GetMesh()->SetRelativeRotation(MeshRotation+FRotator(0,0,Species==1?82.f*T:58.f*T+9.f*FMath::Sin(PI*T)));
+   GetMesh()->SetRelativeLocation(MeshRest+FVector(0,0,-(Species==1?12.f:6.f)*T+6.f*FMath::Sin(PI*T)));
+  }
+  if(DeathTime>=DeathDuration)
+  {
+   if(CurrentAnimation)
+   {
+    GetMesh()->SetPosition(DeathPoseTime,false);
+    GetMesh()->TickAnimation(0.f,false);
+    GetMesh()->RefreshBoneTransforms();
+   }
+   GetMesh()->bPauseAnims=true; AnimationState=TEXT("Corpse");
+   GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false);
+  }
   return;
  }
  HitReact=FMath::Max(0.f,HitReact-DeltaSeconds);
  GetMesh()->SetRelativeLocation(MeshRest+FVector(-8.f*FMath::Sin(HitReact/.18f*PI),0,0));
- if (!Mode || !Mode->IsRoundActive()) { GetCharacterMovement()->StopMovementImmediately(); return; }
+ if (!Mode || !Mode->IsRoundActive())
+ {
+  GetCharacterMovement()->StopMovementImmediately(); ConsumeMovementInputVector();
+  AttackVisualTime=0; AttackWindup=0; AttackTarget.Reset(); SpawnRemaining=0;
+  if(Mode && Mode->GetRoundState()==3 && VictoryAnimation && !bVictoryPlayed)
+  {
+   bVictoryPlayed=true; VictoryRemaining=FMath::Max(.1f,VictoryAnimation->GetPlayLength());
+   PlayVisual(TEXT("Victory"),VictoryAnimation,false); return;
+  }
+  if(VictoryRemaining>0.f)
+  {
+   VictoryRemaining=FMath::Max(0.f,VictoryRemaining-DeltaSeconds);
+   if(VictoryRemaining>0.f) return;
+  }
+  PlayVisual(TEXT("Idle"),StandAnimation,true); return;
+ }
+ if(SpawnRemaining>0.f)
+ {
+  SpawnRemaining=FMath::Max(0.f,SpawnRemaining-DeltaSeconds);
+  GetCharacterMovement()->StopMovementImmediately(); ConsumeMovementInputVector();
+  if(SpawnRemaining<=0.f) PlayVisual(TEXT("Idle"),StandAnimation,true);
+  return;
+ }
  AActor* Target = UGameplayStatics::GetPlayerPawn(this,0);
- if(!Target) return;
+ if(!Target) { UpdateLocomotion(DeltaSeconds); return; }
  float Nearest = FVector::DistSquared2D(Target->GetActorLocation(),GetActorLocation());
  for(TActorIterator<ASCFirebat> It(GetWorld()); It; ++It)
  {
@@ -140,13 +252,7 @@ void ASCZergling::Tick(float DeltaSeconds)
   if(Dist<Nearest) { Nearest=Dist; Target=*It; }
  }
  AttackVisualTime=FMath::Max(0.f,AttackVisualTime-DeltaSeconds);
- const int32 VisualState=AttackVisualTime>0?2:GetVelocity().Size2D()>15?1:0;
- if(VisualState!=CurrentVisualState)
- {
-  UAnimSequence* Anim=VisualState==2?AttackAnimation.Get():VisualState==1?WalkAnimation.Get():StandAnimation.Get();
-  if(Anim) GetMesh()->PlayAnimation(Anim,VisualState!=2);
-  CurrentVisualState=VisualState;
- }
+ UpdateLocomotion(DeltaSeconds);
  AttackCooldown -= DeltaSeconds;
  LeapCooldown -= DeltaSeconds;
  FVector Delta = Target->GetActorLocation()-GetActorLocation();
@@ -197,6 +303,10 @@ void ASCZergling::Tick(float DeltaSeconds)
   LaunchCharacter(Steering*650.f+FVector(0,0,330.f),true,true);
   LeapCooldown=FMath::FRandRange(2.6f,4.5f);
  }
+ if(AttackVisualTime>0.f)
+ {
+  GetCharacterMovement()->StopMovementImmediately(); ConsumeMovementInputVector();
+ }
  if(AttackWindup>0.f)
  {
   GetCharacterMovement()->StopMovementImmediately();
@@ -204,6 +314,7 @@ void ASCZergling::Tick(float DeltaSeconds)
   AttackWindup-=DeltaSeconds;
   if(AttackWindup<=0.f && AttackTarget.IsValid())
   {
+   ++AttackEventCount;
    AActor* Victim=AttackTarget.Get();
    const FVector ToVictim=Victim->GetActorLocation()-GetActorLocation();
    FHitResult Contact;
@@ -225,14 +336,16 @@ void ASCZergling::Tick(float DeltaSeconds)
    AttackTarget.Reset();
   }
  }
- else if(AttackCooldown<=0.f && CanSee && VerticalGap<240.f && Distance<(Species==1?1400.f:Species==2?260.f:115.f))
+ else if(AttackVisualTime<=0.f && AttackCooldown<=0.f && CanSee && VerticalGap<240.f && Distance<(Species==1?1400.f:Species==2?260.f:115.f))
  {
   AttackTarget=Target;
-  AttackWindup=Species==1?.3f:Species==2?.4f:.22f;
-  AttackCooldown=Species==1?1.6f:Species==2?1.5f:.85f;
-  AttackVisualTime=AttackAnimation?AttackAnimation->GetPlayLength():.65f;
-  if(AttackAnimation) GetMesh()->PlayAnimation(AttackAnimation,false);
-  CurrentVisualState=2;
+  UAnimSequence* Clip=AttackVariants.Num()?AttackVariants[AttackVariantIndex++%AttackVariants.Num()].Get():AttackAnimation.Get();
+  AttackVisualTime=Clip?FMath::Clamp(Clip->GetPlayLength(),.35f,2.5f):.65f;
+  // Source clips contain no gameplay notifies: contact occurs at 40% of the played clip.
+  AttackWindup=AttackVisualTime*.4f;
+  AttackCooldown=FMath::Max(AttackVisualTime,Species==1?1.6f:Species==2?1.5f:.85f);
+  IdleTime=0; FidgetRemaining=0;
+  PlayVisual(TEXT("Attack"),Clip,false,AttackVisualTime);
   SetActorRotation(Direction.Rotation());
  }
 
@@ -291,7 +404,8 @@ float ASCZergling::TakeDamage(float Damage, FDamageEvent const& Event, AControll
   GetCharacterMovement()->DisableMovement();
   SetActorEnableCollision(false);
   GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-  GetMesh()->bPauseAnims=true;
+  SpawnRemaining=0; AttackVisualTime=0;
+  GetMesh()->SetRelativeLocation(MeshRest); GetMesh()->SetRelativeRotation(MeshRotation);
   // Settle airborne kills onto the world rather than leaving floating corpses.
   FHitResult Floor; FCollisionQueryParams Q(SCENE_QUERY_STAT(CorpseFloor),false,this);
   FCollisionObjectQueryParams O(ECC_WorldStatic);
@@ -300,7 +414,8 @@ float ASCZergling::TakeDamage(float Damage, FDamageEvent const& Event, AControll
   if (Instigator)
    if (ASCMarine* Marine = Cast<ASCMarine>(Instigator->GetPawn())) Marine->AddKill();
   if (ASCPOVGameMode* Mode = Cast<ASCPOVGameMode>(GetWorld()->GetAuthGameMode())) Mode->NotifyEnemyKilled();
-  UE_LOG(LogTemp,Display,TEXT("SCPOV_CORPSE species=%d"),Species);
+  StartDeathAnimation();
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_CORPSE species=%d original_death=%d duration=%.2f"),Species,bOriginalDeath,DeathDuration);
  }
  return Applied;
 }

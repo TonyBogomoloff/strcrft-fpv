@@ -9,7 +9,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
-#include "Animation/AnimationAsset.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimSingleNodeInstance.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
 #include "Engine/StaticMesh.h"
@@ -69,7 +70,7 @@ void ASCFirebat::BeginPlay()
  Jet->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_Jet.M_Jet")));
  const FString Unit=Rifle?TEXT("Marine"):TEXT("Firebat");
  const FString Folder=TEXT("/Game/Imported/SC2/")+Unit+TEXT("/");
- Walk=LoadObject<UAnimationAsset>(nullptr,*(Folder+TEXT("Walk.Walk")));
+ Walk=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Walk.Walk")));
  if(USkeletalMesh* Original=LoadObject<USkeletalMesh>(nullptr,*(Folder+Unit+TEXT(".")+Unit)))
  {
   const FBoxSphereBounds Bounds=Original->GetBounds();
@@ -80,21 +81,125 @@ void ASCFirebat::BeginPlay()
   GetMesh()->SetRelativeLocation(FVector(-Bounds.Origin.X*Scale,-Bounds.Origin.Y*Scale,-96.f-(Bounds.Origin.Z-Bounds.BoxExtent.Z)*Scale));
   GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
   GetMesh()->SetVisibility(true);
-  StandAnimation=LoadObject<UAnimationAsset>(nullptr,*(Folder+TEXT("Stand.Stand")));
-  AttackAnimation=LoadObject<UAnimationAsset>(nullptr,*(Folder+TEXT("Attack.Attack")));
+  StandAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Stand.Stand")));
+  AttackAnimation=LoadObject<UAnimSequence>(nullptr,*(Folder+TEXT("Attack.Attack")));
   for(UStaticMeshComponent* Piece:Armor) if(Piece) Piece->SetVisibility(false);
-  SetCombatAnimation(false);
+  auto Optional=[&](const TCHAR* Name) { return LoadObject<UAnimSequence>(nullptr,*(Folder+Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet); };
+  // Marine's base Attack is a long sustained sequence; short Attack01 is the authored burst.
+  if(Rifle && Optional(TEXT("Attack01"))) AttackVariants.Add(Optional(TEXT("Attack01")));
+  else if(AttackAnimation) AttackVariants.Add(AttackAnimation);
+  if(!Rifle) if(UAnimSequence* Variant=Optional(TEXT("Attack01"))) AttackVariants.Add(Variant);
+  if(UAnimSequence* Variant=Optional(TEXT("Attack02"))) AttackVariants.Add(Variant);
+  FidgetAnimation=Optional(TEXT("Fidget")); DeathAnimation=Optional(TEXT("Death"));
+  if(Rifle) VictoryAnimation=Optional(TEXT("StandVictory"));
+  PlayVisual(TEXT("Idle"),StandAnimation,true);
   UE_LOG(LogTemp,Display,TEXT("SCPOV_ASSET_FIREBAT_ORIGINAL scale=%.3f"),Scale);
  }
  UE_LOG(LogTemp,Display,TEXT("SCPOV_FIREBAT_READY"));
 }
-void ASCFirebat::SetCombatAnimation(bool bAttacking)
+void ASCFirebat::PlayVisual(FName State,UAnimSequence* Clip,bool bLoop,float Duration)
 {
- const int32 Desired=bAttacking?1:GetVelocity().Size2D()>15?2:0;
- if(AnimationState==Desired) return;
- AnimationState=Desired;
- UAnimationAsset* Animation=bAttacking && AttackAnimation ? AttackAnimation.Get() : Desired==2 && Walk ? Walk.Get() : StandAnimation.Get();
- if(Animation) GetMesh()->PlayAnimation(Animation,true);
+ if(AnimationState==State && CurrentAnimation==Clip) return;
+ AnimationState=State; CurrentAnimation=Clip;
+ if(!Clip) return;
+ GetMesh()->bPauseAnims=false; GetMesh()->SetComponentTickEnabled(true);
+ GetMesh()->PlayAnimation(Clip,bLoop);
+ if(UAnimSingleNodeInstance* Instance=GetMesh()->GetSingleNodeInstance())
+  Instance->SetPlayRate(Duration>0.f?Clip->GetPlayLength()/Duration:1.f);
+}
+void ASCFirebat::UpdateLocomotion(float DeltaSeconds)
+{
+ if(AttackDuration>0.f) return;
+ if(GetVelocity().Size2D()>15.f)
+ {
+  IdleTime=0; FidgetRemaining=0; PlayVisual(TEXT("Walk"),Walk,true); return;
+ }
+ IdleTime+=DeltaSeconds;
+ if(FidgetRemaining>0.f)
+ {
+  FidgetRemaining=FMath::Max(0.f,FidgetRemaining-DeltaSeconds);
+  if(FidgetRemaining>0.f) return;
+  IdleTime=0; PlayVisual(TEXT("Idle"),StandAnimation,true); return;
+ }
+ if(FidgetAnimation && IdleTime>2.f)
+ {
+  IdleTime=0; FidgetRemaining=FMath::Clamp(FidgetAnimation->GetPlayLength(),.1f,3.f);
+  PlayVisual(TEXT("Fidget"),FidgetAnimation,false,FidgetRemaining);
+ }
+ else PlayVisual(TEXT("Idle"),StandAnimation,true);
+}
+void ASCFirebat::BeginAttack(ASCZergling* Target)
+{
+ AttackTarget=Target; AttackElapsed=0; BurstShot=0; PulseCooldown=0;
+ UAnimSequence* Clip=AttackVariants.Num()?AttackVariants[AttackVariantIndex++%AttackVariants.Num()].Get():AttackAnimation.Get();
+ AttackDuration=Clip?FMath::Clamp(Clip->GetPlayLength(),.35f,2.5f):(Rifle?.57f:1.f);
+ IdleTime=0; FidgetRemaining=0;
+ PlayVisual(TEXT("Attack"),Clip,false,AttackDuration);
+}
+void ASCFirebat::TickAttack(float DeltaSeconds)
+{
+ if(AttackDuration<=0.f) return;
+ AttackElapsed+=DeltaSeconds;
+ const float Phase=AttackElapsed/AttackDuration;
+ ASCZergling* Target=AttackTarget.Get();
+ if(Target && !Target->IsDying())
+ {
+  const FVector Start=GetActorLocation()+FVector(0,0,28),End=Target->GetActorLocation();
+  const FVector Aim=(End-Start).GetSafeNormal();
+  const bool Facing=FVector::DotProduct(Aim.GetSafeNormal2D(),GetActorForwardVector())>.9f;
+  if(Rifle)
+  {
+   // Three rounds in the authored burst; no invented animation-notify assets.
+   while(BurstShot<3 && !Target->IsDying() && Phase>=.25f+.2f*BurstShot)
+   {
+    ++BurstShot;
+    FHitResult Hit;
+    if(Facing && FVector::DistSquared(Start,End)<=FMath::Square(2400.f) &&
+       GetWorld()->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,FCollisionQueryParams(NAME_None,false,this)) && Hit.GetActor()==Target)
+    {
+     ++AttackEventCount;
+     const FVector Muzzle=Start+Aim*80.f;
+     ASCCombatFX::Emit(GetWorld(),Muzzle,Aim,3);
+     DrawDebugLine(GetWorld(),Muzzle,Hit.ImpactPoint,FColor(255,195,70),false,.05f,0,1.3f);
+     UGameplayStatics::ApplyPointDamage(Target,15.f,Aim,Hit,nullptr,this,nullptr);
+    }
+   }
+  }
+  else if(Facing && Phase>=.2f && Phase<=.8f && PulseCooldown<=0.f)
+  {
+   FireCone(); ++AttackEventCount; PulseCooldown=.25f;
+  }
+ }
+ if(Phase>=1.f)
+ {
+  AttackDuration=0; AttackTarget.Reset();
+  PlayVisual(TEXT("Idle"),StandAnimation,true);
+ }
+}
+void ASCFirebat::StartDeathAnimation()
+{
+ UAnimSequence* Clip=DeathAnimation;
+ if(Rifle)
+ {
+  const FString Folder=TEXT("/Game/Imported/SC2/MarineDeath/");
+  USkeletalMesh* DeathMesh=LoadObject<USkeletalMesh>(nullptr,*(Folder+TEXT("MarineDeath.MarineDeath")),nullptr,LOAD_NoWarn|LOAD_Quiet);
+  TArray<UAnimSequence*> CompatibleDeaths;
+  if(DeathMesh) for(int32 Variant=0;Variant<=5;++Variant)
+  {
+   const FString Name=Variant==0?TEXT("Death"):FString::Printf(TEXT("Death%02d"),Variant);
+   UAnimSequence* Candidate=LoadObject<UAnimSequence>(nullptr,*(Folder+Name+TEXT(".")+Name),nullptr,LOAD_NoWarn|LOAD_Quiet);
+   if(Candidate && Candidate->GetSkeleton()==DeathMesh->GetSkeleton()) CompatibleDeaths.Add(Candidate);
+  }
+  UAnimSequence* DeathClip=CompatibleDeaths.Num()?CompatibleDeaths[FMath::RandRange(0,CompatibleDeaths.Num()-1)]:nullptr;
+  if(DeathMesh && DeathClip && DeathClip->GetSkeleton()==DeathMesh->GetSkeleton()) { GetMesh()->SetSkeletalMesh(DeathMesh); Clip=DeathClip; }
+ }
+ bOriginalDeath=Clip && GetMesh()->GetSkeletalMeshAsset() && Clip->GetSkeleton()==GetMesh()->GetSkeletalMeshAsset()->GetSkeleton();
+ DeathPoseTime=bOriginalDeath?FMath::Min(3.f,Clip->GetPlayLength()):0.f;
+ DeathDuration=bOriginalDeath?FMath::Clamp(DeathPoseTime,.1f,6.f):1.f;
+ PlayVisual(TEXT("Death"),bOriginalDeath?Clip:nullptr,false);
+ if(bOriginalDeath) if(UAnimSingleNodeInstance* Instance=GetMesh()->GetSingleNodeInstance()) Instance->SetPlayRate(DeathPoseTime/DeathDuration);
+ if(!bOriginalDeath) GetMesh()->bPauseAnims=true;
+ SetLifeSpan(FMath::Max(30.f,DeathDuration+20.f));
 }
 void ASCFirebat::SetFlamesVisible(bool bVisible)
 {
@@ -128,13 +233,41 @@ void ASCFirebat::Tick(float DeltaSeconds)
  if(Health<=0)
  {
   DeathTime+=DeltaSeconds;
-  float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.9f,0.f,1.f));
-  GetMesh()->SetRelativeRotation(DeathMeshRotation+FRotator(-85.f*T,0,0));
-  GetMesh()->SetRelativeLocation(DeathMeshLocation+FVector(-25.f*T,0,-12.f*T));
-  if(DeathTime>=1.f) { GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false); }
+  if(!bOriginalDeath)
+  {
+   const float T=FMath::SmoothStep(0.f,1.f,FMath::Clamp(DeathTime/.9f,0.f,1.f));
+   GetMesh()->SetRelativeRotation(DeathMeshRotation+FRotator(-85.f*T,0,0));
+   GetMesh()->SetRelativeLocation(DeathMeshLocation+FVector(-25.f*T,0,-12.f*T));
+  }
+  if(DeathTime>=DeathDuration)
+  {
+   if(CurrentAnimation)
+   {
+    GetMesh()->SetPosition(DeathPoseTime,false);
+    GetMesh()->TickAnimation(0.f,false);
+    GetMesh()->RefreshBoneTransforms();
+   }
+   GetMesh()->bPauseAnims=true; AnimationState=TEXT("Corpse");
+   GetMesh()->SetComponentTickEnabled(false); SetActorTickEnabled(false);
+  }
   return;
  }
- if(!GM || !GM->IsRoundActive()) { SetFlamesVisible(false); SetCombatAnimation(false); return; }
+ if(!GM || !GM->IsRoundActive())
+ {
+  SetFlamesVisible(false); FlameTime=0; AttackDuration=0; AttackTarget.Reset();
+  GetCharacterMovement()->StopMovementImmediately(); ConsumeMovementInputVector();
+  if(GM && GM->GetRoundState()==2 && Rifle && VictoryAnimation && !bVictoryPlayed)
+  {
+   bVictoryPlayed=true; VictoryRemaining=FMath::Max(.1f,VictoryAnimation->GetPlayLength());
+   PlayVisual(TEXT("Victory"),VictoryAnimation,false); return;
+  }
+  if(VictoryRemaining>0.f)
+  {
+   VictoryRemaining=FMath::Max(0.f,VictoryRemaining-DeltaSeconds);
+   if(VictoryRemaining>0.f) return;
+  }
+  PlayVisual(TEXT("Idle"),StandAnimation,true); return;
+ }
  PulseCooldown-=DeltaSeconds;
  FlameTime-=DeltaSeconds;
  if(FlameTime<=0) SetFlamesVisible(false);
@@ -155,28 +288,19 @@ void ASCFirebat::Tick(float DeltaSeconds)
  const FVector Route[]={FVector(700,0,0),FVector(700,Side*480,0),FVector(0,Side*480,0),FVector::ZeroVector};
  FVector Goal=Home+Route[Waypoint];
  PatrolTime+=DeltaSeconds;
- if(FVector::Dist2D(Goal,GetActorLocation())<90 || PatrolTime>5)
+ PatrolPause=FMath::Max(0.f,PatrolPause-DeltaSeconds);
+ if(PatrolPause<=0.f && (FVector::Dist2D(Goal,GetActorLocation())<90 || PatrolTime>5))
  {
-  Waypoint=(Waypoint+1)%4; PatrolTime=0; Goal=Home+Route[Waypoint];
+  Waypoint=(Waypoint+1)%4; PatrolTime=0; PatrolPause=3.5f; Goal=Home+Route[Waypoint];
  }
  const FVector Aim=((Nearest?Nearest->GetActorLocation():Goal)-GetActorLocation()).GetSafeNormal2D();
  SetActorRotation(FMath::RInterpTo(GetActorRotation(),Aim.Rotation(),DeltaSeconds,9.f));
- if(!Engage) AddMovementInput(Aim,1,true);
- else if(Rifle) AddMovementInput((Goal-GetActorLocation()).GetSafeNormal2D(),.55f,true);
- SetCombatAnimation(Engage);
- if(!Engage || PulseCooldown>0 || FVector::DotProduct(Aim,GetActorForwardVector())<.93) return;
- if(!Rifle) { FireCone(); PulseCooldown=.25f; return; }
- const FVector Start=GetActorLocation()+FVector(0,0,28);
- const FVector End=Nearest->GetActorLocation();
- FHitResult Hit;
- if(GetWorld()->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,FCollisionQueryParams(NAME_None,false,this)) && Hit.GetActor()==Nearest)
- {
-  const FVector Muzzle=Start+Aim*80;
-  ASCCombatFX::Emit(GetWorld(),Muzzle,Aim,3);
-  DrawDebugLine(GetWorld(),Muzzle,Hit.ImpactPoint,FColor(255,195,70),false,.05f,0,1.3f);
-  UGameplayStatics::ApplyPointDamage(Nearest,15,(End-Start).GetSafeNormal(),Hit,nullptr,this,nullptr);
-  PulseCooldown=.19f;
- }
+ if(!Engage && PatrolPause<=0.f) AddMovementInput(Aim,1,true);
+ else if(Engage && Rifle) AddMovementInput((Goal-GetActorLocation()).GetSafeNormal2D(),.55f,true);
+ else GetCharacterMovement()->StopMovementImmediately();
+ TickAttack(DeltaSeconds);
+ if(AttackDuration<=0.f && Engage && FVector::DotProduct(Aim,GetActorForwardVector())>.93f) BeginAttack(Nearest);
+ UpdateLocomotion(DeltaSeconds);
 }
 float ASCFirebat::TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer)
 {
@@ -189,9 +313,11 @@ float ASCFirebat::TakeDamage(float Damage, FDamageEvent const& Event, AControlle
   SetFlamesVisible(false); FlameTime=0;
   SetActorEnableCollision(false);
   GetCharacterMovement()->StopMovementImmediately(); GetCharacterMovement()->DisableMovement();
-  GetMesh()->bPauseAnims=true;
+  AttackDuration=0; AttackTarget.Reset();
+  GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
   DeathMeshLocation=GetMesh()->GetRelativeLocation(); DeathMeshRotation=GetMesh()->GetRelativeRotation();
-  UE_LOG(LogTemp,Display,TEXT("SCPOV_FIREBAT_KILLED corpse_retained"));
+  StartDeathAnimation();
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_FIREBAT_KILLED corpse_retained original_death=%d duration=%.2f"),bOriginalDeath,DeathDuration);
  }
  return Applied;
 }

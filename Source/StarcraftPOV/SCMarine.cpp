@@ -115,13 +115,57 @@ void ASCMarine::BeginPlay()
   }
  }
  GunRest=Gun->GetRelativeLocation();
+ CameraRest=Camera->GetRelativeLocation();
 }
 void ASCMarine::Tick(float Dt)
 {
  Super::Tick(Dt);
  Recoil=FMath::FInterpTo(Recoil,0.f,Dt,13.f);
- Gun->SetRelativeLocation(GunRest+FVector(-Recoil*3.f,0,Recoil*.5f));
- Gun->SetRelativeRotation(FRotator(Recoil*2.f,0,0));
+ const bool Falling=GetCharacterMovement()->IsFalling();
+ if(bViewWasFalling && !Falling && !bDead) LandingViewTime=.32f;
+ bViewWasFalling=Falling;
+ StimViewTime=FMath::Max(0.f,StimViewTime-Dt);
+ HitViewTime=FMath::Max(0.f,HitViewTime-Dt);
+ LandingViewTime=FMath::Max(0.f,LandingViewTime-Dt);
+ const float Speed=GetVelocity().Size2D();
+ ViewPhase+=Dt*(bSprinting?12.f:8.f);
+ FVector Offset=FVector::ZeroVector;
+ FRotator Rotation=FRotator::ZeroRotator;
+ ViewAnimationState=TEXT("Idle");
+ if(Speed>10.f && !Falling)
+ {
+  const float Weight=FMath::Clamp(Speed/420.f,0.f,1.f);
+  Offset=FVector(0,FMath::Sin(ViewPhase)*.7f,FMath::Cos(ViewPhase*2.f)*.45f)*Weight;
+  ViewAnimationState=TEXT("Walk");
+ }
+ if(bSprinting && Speed>10.f) { Offset+=FVector(-4,3,-8); Rotation+=FRotator(-15,8,7); ViewAnimationState=TEXT("Sprint"); }
+ if(Falling) { Offset.Z-=2.f; Rotation.Pitch-=4.f; ViewAnimationState=TEXT("Jump"); }
+ if(LandingViewTime>0) { const float Pulse=FMath::Sin((1.f-LandingViewTime/.32f)*PI); Offset.Z-=Pulse*4.f; Rotation.Pitch-=Pulse*5.f; ViewAnimationState=TEXT("Land"); }
+ if(StimViewTime>0) { const float Pulse=FMath::Sin((1.f-StimViewTime/.65f)*PI); Offset+=FVector(-5,-4,-4)*Pulse; Rotation+=FRotator(-8,-12,-12)*Pulse; ViewAnimationState=TEXT("Stim"); }
+ if(bReloading)
+ {
+  ReloadViewTime+=Dt;
+  const float Progress=FMath::Clamp(ReloadViewTime/1.65f,0.f,1.f);
+  const float Pose=FMath::Sin(Progress*PI);
+  Offset+=FVector(-7,-5,-9)*Pose;
+  Rotation+=FRotator(-25,-14,-32)*Pose;
+  ViewAnimationState=TEXT("Reload");
+ }
+ if(HitViewTime>0) { const float Pulse=HitViewTime/.25f; Offset.X-=3.f*Pulse; Rotation.Roll+=6.f*Pulse; ViewAnimationState=TEXT("Hit"); }
+ if(bDead)
+ {
+  DeathViewTime+=Dt;
+  const float Fall=FMath::Clamp(DeathViewTime/1.1f,0.f,1.f);
+  Offset=FVector(-10,6,-25)*Fall; Rotation=FRotator(-55,15,25)*Fall;
+  Camera->SetRelativeLocation(CameraRest+FVector(0,0,-58.f)*Fall);
+  Camera->bUsePawnControlRotation=false;
+  Camera->SetRelativeRotation(DeathCameraStart+FRotator(-12.f*Fall,0,32.f*Fall));
+  ViewAnimationState=TEXT("Death");
+ }
+ ViewOffset=FMath::VInterpTo(ViewOffset,Offset,Dt,12.f);
+ ViewRotation=FMath::RInterpTo(ViewRotation,Rotation,Dt,12.f);
+ Gun->SetRelativeLocation(GunRest+ViewOffset+FVector(-Recoil*3.f,0,Recoil*.5f));
+ Gun->SetRelativeRotation(ViewRotation+FRotator(Recoil*2.f,0,0));
 }
 bool ASCMarine::CanAct() const
 {
@@ -173,6 +217,8 @@ void ASCMarine::ActivateStim()
  if (!CanAct() || bStimActive || Health <= 10.f || GetStimCooldownRemaining() > 0.f) return;
  Health -= 10.f;
  bStimActive = true;
+ StimViewTime=.65f;
+ ViewAnimationState=TEXT("Stim");
  StimEndsAt = GetWorld()->GetTimeSeconds() + 8.0;
  StimReadyAt = GetWorld()->GetTimeSeconds() + 12.0;
  UpdateMovementSpeed();
@@ -219,6 +265,8 @@ void ASCMarine::Reload()
 {
  if (!CanAct() || bReloading || Ammo >= 30 || ReserveAmmo <= 0) return;
  bReloading = true;
+ ReloadViewTime=0.f;
+ ViewAnimationState=TEXT("Reload");
  GetWorldTimerManager().SetTimer(ReloadTimer, this, &ASCMarine::FinishReload, 1.65f, false);
 }
 void ASCMarine::FinishReload()
@@ -236,9 +284,13 @@ float ASCMarine::TakeDamage(float Damage, FDamageEvent const& Event, AController
  if (!CanAct() || Damage <= 0.f) return 0.f;
  const float Applied = FMath::Min(Health, Damage);
  Health -= Applied;
+ HitViewTime=.25f;
+ ViewAnimationState=TEXT("Hit");
  if (Health <= 0.f)
  {
+  DeathCameraStart=GetActorTransform().InverseTransformRotation(Camera->GetComponentQuat()).Rotator();
   bDead = true;
+  ViewAnimationState=TEXT("Death");
   StopFire();
   GetWorldTimerManager().ClearTimer(StimTimer);
   bSprinting = false;

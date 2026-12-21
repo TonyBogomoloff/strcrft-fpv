@@ -11,6 +11,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimationAsset.h"
+#include "Animation/AnimSequence.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -287,6 +288,8 @@ void ASCPOVGameMode::BeginPlay()
  bAutoExtract=FParse::Param(FCommandLine::Get(),TEXT("SCPOVAutoExtract"));
 #if !UE_BUILD_SHIPPING
  bSmokeChecks=FParse::Param(FCommandLine::Get(),TEXT("SCPOVSmokeChecks"));
+ bAnimationChecks=FParse::Param(FCommandLine::Get(),TEXT("SCPOVAnimationChecks"));
+ if(bAnimationChecks) { bSmokeChecks=true; bNoEnemies=true; }
  bCaptureRequested=FParse::Param(FCommandLine::Get(),TEXT("SCPOVCapture"));
  bCaptureTour=FParse::Param(FCommandLine::Get(),TEXT("SCPOVCaptureTour"));
 #endif
@@ -326,7 +329,9 @@ void ASCPOVGameMode::Tick(float DeltaSeconds)
 {
  Super::Tick(DeltaSeconds);
  TickSmokeChecks(DeltaSeconds);
+ TickAnimationChecks(DeltaSeconds);
  TickCaptureTour(DeltaSeconds);
+ TickDropshipDeparture(DeltaSeconds);
  if(!IsRoundActive())
  {
   EndDelay+=DeltaSeconds;
@@ -365,7 +370,8 @@ void ASCPOVGameMode::Tick(float DeltaSeconds)
     Visual->SetCastShadow(true);
     Visual->bCastDynamicShadow=true;
     Visual->RegisterComponent();
-    if(UAnimationAsset* Idle=LoadObject<UAnimationAsset>(nullptr,TEXT("/Game/Imported/SC2/Medivac/Stand.Stand"))) Visual->PlayAnimation(Idle,true);
+    DropshipVisual=Visual;
+    PlayDropshipAnimation(TEXT("Walk"),true);
     bOriginalDropship=true;
     UE_LOG(LogTemp,Display,TEXT("SCPOV_ASSET_MEDIVAC_ORIGINAL scale=%.3f"),Scale);
    }
@@ -382,8 +388,17 @@ void ASCPOVGameMode::Tick(float DeltaSeconds)
  {
   const FVector Landing(2200,0,430);
   Dropship->SetActorLocation(FMath::VInterpConstantTo(Dropship->GetActorLocation(),Landing,DeltaSeconds,750));
-  if(RoundState==0 && FVector::DistSquared(Dropship->GetActorLocation(),Landing)<100)
+  if(DropshipAnimationState==0 && FVector::DistSquared(Dropship->GetActorLocation(),Landing)<FMath::Square(900.f))
   {
+   DropshipAnimationState=1;
+   DropshipAnimationTime=0.f;
+   DropshipTransitionDuration=PlayDropshipAnimation(TEXT("StandWorkStart"),false);
+  }
+  if(DropshipAnimationState==1) DropshipAnimationTime+=DeltaSeconds;
+  if(RoundState==0 && FVector::DistSquared(Dropship->GetActorLocation(),Landing)<100 && DropshipAnimationTime>=DropshipTransitionDuration)
+  {
+   DropshipAnimationState=2;
+   PlayDropshipAnimation(TEXT("StandWork"),true);
    RoundState=1;
    UE_LOG(LogTemp,Display,TEXT("SCPOV_EXTRACTION_READY"));
    if(bAutoExtract) if(APawn* Pawn=UGameplayStatics::GetPlayerPawn(this,0)) Pawn->SetActorLocation(GetExtractionLocation());
@@ -395,6 +410,47 @@ void ASCPOVGameMode::Tick(float DeltaSeconds)
   if(Pawn && FVector::Dist2D(Pawn->GetActorLocation(),GetExtractionLocation())<430) { RoundState=2; UE_LOG(LogTemp,Display,TEXT("SCPOV_VICTORY")); }
  }
 }
+float ASCPOVGameMode::PlayDropshipAnimation(const TCHAR* Name,bool bLoop)
+{
+ if(!DropshipVisual) return 0.f;
+ const FString Path=FString::Printf(TEXT("/Game/Imported/SC2/Medivac/%s.%s"),Name,Name);
+ UAnimSequence* Animation=LoadObject<UAnimSequence>(nullptr,*Path);
+ if(!Animation || !DropshipVisual->GetSkeletalMeshAsset() || Animation->GetSkeleton()!=DropshipVisual->GetSkeletalMeshAsset()->GetSkeleton())
+ {
+  UE_LOG(LogTemp,Warning,TEXT("SCPOV_MEDIVAC_ANIMATION_MISSING %s"),Name);
+  return 0.f;
+ }
+ const FString ClipName(Name);
+ if(ClipName==TEXT("Walk")) DropshipAnimationMask|=1;
+ else if(ClipName==TEXT("StandWorkStart")) DropshipAnimationMask|=2;
+ else if(ClipName==TEXT("StandWork")) DropshipAnimationMask|=4;
+ else if(ClipName==TEXT("StandWorkEnd")) DropshipAnimationMask|=8;
+ const float Duration=bLoop?Animation->GetPlayLength():FMath::Clamp(Animation->GetPlayLength(),.5f,3.f);
+ DropshipVisual->PlayAnimation(Animation,bLoop);
+ DropshipVisual->SetPlayRate(Animation->GetPlayLength()/FMath::Max(.01f,Duration));
+ UE_LOG(LogTemp,Display,TEXT("SCPOV_MEDIVAC_ANIMATION %s duration=%.2f"),Name,Duration);
+ return Duration;
+}
+void ASCPOVGameMode::TickDropshipDeparture(float DeltaSeconds)
+{
+ if(RoundState!=2 || !Dropship) return;
+ if(DropshipAnimationState<3)
+ {
+  DropshipAnimationState=3;
+  DropshipAnimationTime=0.f;
+  DropshipTransitionDuration=PlayDropshipAnimation(TEXT("StandWorkEnd"),false);
+ }
+ DropshipAnimationTime+=DeltaSeconds;
+ if(DropshipAnimationState==3 && DropshipAnimationTime>=DropshipTransitionDuration)
+ {
+  DropshipAnimationState=4;
+  PlayDropshipAnimation(TEXT("Walk"),true);
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_MEDIVAC_DEPARTING"));
+ }
+ if(DropshipAnimationState==4)
+  Dropship->SetActorLocation(FMath::VInterpConstantTo(Dropship->GetActorLocation(),FVector(8000,0,3500),DeltaSeconds,900.f));
+}
+
 void ASCPOVGameMode::NotifyPlayerDied() { if(IsRoundActive()) { RoundState=3; UE_LOG(LogTemp,Display,TEXT("SCPOV_DEFEAT")); } }
 void ASCPOVGameMode::NotifyEnemyKilled() { if(IsRoundActive()) ++Kills; }
 
@@ -462,6 +518,7 @@ void ASCPOVGameMode::TickSmokeChecks(float DeltaSeconds)
   if(!Check(Target!=nullptr,TEXT("could not spawn damage target"))) return;
   Target->SetSpecies(0);
   SmokeCorpse=Target;
+  SmokeCorpses.Add(Target);
   const int32 BeforeKills=Kills;
   const int32 BeforeMarineKills=Marine->GetKills();
   FDamageEvent DamageEvent;
@@ -471,8 +528,11 @@ void ASCPOVGameMode::TickSmokeChecks(float DeltaSeconds)
    if(!Check(Ally->TakeDamage(25,DamageEvent,Marine->GetController(),Marine)==25 && Ally->TakeDamage(9,DamageEvent,nullptr,Target)==9,TEXT("player and creature damage"))) return;
    Ally->TakeDamage(1000,DamageEvent,nullptr,Ally->IsA<ASCRifleAlly>()?static_cast<AActor*>(Target):static_cast<AActor*>(Marine));
    if(!Check(Ally->GetHealth()==0 && !Ally->GetActorEnableCollision() && Kills==BeforeKills,TEXT("ally death must not score"))) return;
+   if(!Check(Ally->IsDying() && Ally->GetCurrentAnimation()!=nullptr && Ally->GetAnimationState()==FName(TEXT("Death")),TEXT("ally must play original death animation"))) return;
+   SmokeCorpses.Add(*Ally);
   }
   Target->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine);
+  if(!Check(Target->IsDying() && Target->GetCurrentAnimation()!=nullptr && Target->GetAnimationState()==FName(TEXT("Death")),TEXT("zergling must play original death animation"))) return;
   if(!Check(Kills==BeforeKills+1 && Marine->GetKills()==BeforeMarineKills+1,TEXT("lethal damage must award exactly one kill"))) return;
   if(!Check(IsValid(Target) && Target->GetHealth()==0.f && !Target->GetActorEnableCollision(),TEXT("corpse must remain without blocking collision"))) return;
   Target->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine);
@@ -480,25 +540,128 @@ void ASCPOVGameMode::TickSmokeChecks(float DeltaSeconds)
   ASCZergling* Hydra=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(6200,6000,ASCPOVTerrain::HeightAt(6200,6000)+180.f),FRotator::ZeroRotator,Params);
   ASCZergling* Ultra=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(5900,6000,ASCPOVTerrain::HeightAt(5900,6000)+200.f),FRotator::ZeroRotator,Params);
   bool bSpeciesValid=Hydra && Ultra;
-  if(Hydra) { Hydra->SetSpecies(1); bSpeciesValid=bSpeciesValid && Hydra->GetSpecies()==1 && FMath::IsNearlyEqual(Hydra->GetHealth(),110.f); Hydra->Destroy(); }
-  if(Ultra) { Ultra->SetSpecies(2); bSpeciesValid=bSpeciesValid && Ultra->GetSpecies()==2 && FMath::IsNearlyEqual(Ultra->GetHealth(),600.f); Ultra->Destroy(); }
+  if(Hydra) { Hydra->SetSpecies(1); bSpeciesValid=bSpeciesValid && Hydra->GetSpecies()==1 && FMath::IsNearlyEqual(Hydra->GetHealth(),110.f); Hydra->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine); SmokeCorpses.Add(Hydra); bSpeciesValid=bSpeciesValid && Hydra->IsDying() && Hydra->GetCurrentAnimation()!=nullptr;  }
+  if(Ultra) { Ultra->SetSpecies(2); bSpeciesValid=bSpeciesValid && Ultra->GetSpecies()==2 && FMath::IsNearlyEqual(Ultra->GetHealth(),600.f); Ultra->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine); SmokeCorpses.Add(Ultra); bSpeciesValid=bSpeciesValid && Ultra->IsDying() && Ultra->GetCurrentAnimation()!=nullptr;  }
   if(!Check(bSpeciesValid,TEXT("hydralisk and ultralisk species/health mismatch"))) return;
-  if(!Check(Kills==BeforeKills+1,TEXT("test actor cleanup must not award kills"))) return;
+  if(!Check(Kills==BeforeKills+3,TEXT("three enemy deaths must score exactly three kills"))) return;
+  Key(EKeys::R,IE_Pressed); Key(EKeys::R,IE_Released);
+  SmokeReloadStartedAt=GetWorld()->GetTimeSeconds();
   bSmokeStarted=true;
   UE_LOG(LogTemp,Display,TEXT("SCPOV_SMOKE_INITIAL_CHECKS_OK"));
+ }
+ if(bSmokeStarted && !bSmokeReloadDone)
+ {
+  const double ReloadElapsed=GetWorld()->GetTimeSeconds()-SmokeReloadStartedAt;
+  if(!bSmokeReloadSeen && ReloadElapsed>.1)
+  {
+   if(!Check(Marine && Marine->IsReloading() && Marine->GetViewAnimationState()==FName(TEXT("Reload")),TEXT("reload input must activate first-person reload pose"))) return;
+   bSmokeReloadSeen=true;
+  }
+  if(ReloadElapsed>1.9)
+  {
+   if(!Check(Marine && !Marine->IsReloading() && Marine->GetAmmo()==30 && Marine->GetViewAnimationState()!=FName(TEXT("Reload")),TEXT("reload must refill ammo and release the pose"))) return;
+   bSmokeReloadDone=true;
+   UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_RELOAD_OK"));
+  }
  }
  if(!bSmokePassed && GetWorld()->GetTimeSeconds()-SmokeStimStartedAt>=8.2)
  {
   if(!Check(Marine && Marine->GetStimTimeRemaining()<=0.f && FMath::IsNearlyEqual(Marine->GetCharacterMovement()->MaxWalkSpeed,420.f),TEXT("stim expiration must restore normal movement speed"))) return;
   if(!Check(SmokeCorpse.IsValid() && SmokeCorpse->GetHealth()==0.f && !SmokeCorpse->IsActorTickEnabled(),TEXT("settled corpse must persist after eight seconds"))) return;
+  if(!Check(bSmokeReloadDone,TEXT("reload pose verification incomplete"))) return;
+  for(const TWeakObjectPtr<ACharacter>& Corpse:SmokeCorpses)
+  {
+   if(!Check(Corpse.IsValid() && !Corpse->GetActorEnableCollision() && !Corpse->IsActorTickEnabled(),TEXT("all animated corpses must settle without collision"))) return;
+  }
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_DEATHS_OK count=%d"),SmokeCorpses.Num());
   bSmokePassed=true;
   UE_LOG(LogTemp,Display,TEXT("SCPOV_SMOKE_PASS input_W_mouse_F stim damage kills species expiration"));
  }
- if(RoundState==2 && bSmokePassed)
+ if(RoundState==2 && bSmokePassed && DropshipAnimationState==4 && (!bAnimationChecks || AnimationCheckStage==3))
  {
+  if(!Check(DropshipVisual && DropshipAnimationMask==15,TEXT("all four compatible Medivac animation stages must have played"))) return;
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_EVAC_OK"));
   UE_LOG(LogTemp,Display,TEXT("SCPOV_SMOKE_EXIT_SUCCESS"));
   bSmokeChecks=false;
   FPlatformMisc::RequestExitWithStatus(false,0);
+ }
+#endif
+}
+
+void ASCPOVGameMode::TickAnimationChecks(float Dt)
+{
+#if !UE_BUILD_SHIPPING
+ if(!bAnimationChecks || bSmokeFailed || AnimationCheckStage==3) return;
+ AnimationCheckElapsed+=Dt;
+ auto Check=[this](bool Valid,const TCHAR* Detail)
+ {
+  if(!Valid) { bSmokeFailed=true; UE_LOG(LogTemp,Error,TEXT("SCPOV_ANIMATION_FAIL %s"),Detail); FPlatformMisc::RequestExitWithStatus(false,1); }
+  return Valid;
+ };
+ if(AnimationCheckStage==1)
+ {
+  for(const auto& Zerg:AnimationCheckZerg)
+   if(Zerg.IsValid() && Zerg->GetAnimationState()==FName(TEXT("Attack")) && Zerg->GetCurrentAnimation() && Zerg->GetCurrentAnimation()->GetSkeleton()==Zerg->GetMesh()->GetSkeletalMeshAsset()->GetSkeleton()) ObservedAnimationAttacks.Add(Zerg.Get());
+  for(const auto& Ally:AnimationCheckAllies)
+   if(Ally.IsValid() && Ally->GetAnimationState()==FName(TEXT("Attack")) && Ally->GetCurrentAnimation() && Ally->GetCurrentAnimation()->GetSkeleton()==Ally->GetMesh()->GetSkeletalMeshAsset()->GetSkeleton()) ObservedAnimationAttacks.Add(Ally.Get());
+ }
+ FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+ auto Position=[](float X,float Y) { return FVector(X,Y,ASCPOVTerrain::HeightAt(X,Y)+150.f); };
+ if(AnimationCheckStage==0 && AnimationCheckElapsed>=2.5f)
+ {
+  // Isolated combat pairs verify actual attack events; inert partners cannot fight back.
+  for(int32 I=0;I<3;++I)
+  {
+   const float Y=-6000.f+I*1800.f;
+   ASCFirebat* Dummy=GetWorld()->SpawnActor<ASCFirebat>(ASCFirebat::StaticClass(),Position(6600.f,Y),FRotator::ZeroRotator,Params);
+   ASCZergling* Zerg=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),Position(I==1?6000.f:6400.f,Y),FRotator::ZeroRotator,Params);
+   if(!Check(Dummy && Zerg,TEXT("could not create enemy animation test pair"))) return;
+   Dummy->SetActorTickEnabled(false); AnimationCheckDummies.Add(Dummy);
+   Zerg->SetSpecies(I); AnimationCheckZerg.Add(Zerg);
+  }
+  for(int32 I=0;I<2;++I)
+  {
+   const float Y=3000.f+I*2000.f;
+   ASCZergling* Dummy=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),Position(6450.f,Y),FRotator::ZeroRotator,Params);
+   ASCFirebat* Ally=GetWorld()->SpawnActor<ASCFirebat>(I?ASCRifleAlly::StaticClass():ASCFirebat::StaticClass(),Position(6000.f,Y),FRotator::ZeroRotator,Params);
+   if(!Check(Dummy && Ally,TEXT("could not create ally animation test pair"))) return;
+   Dummy->SetSpecies(2); Dummy->SetActorTickEnabled(false); AnimationCheckDummies.Add(Dummy);
+   AnimationCheckAllies.Add(Ally);
+  }
+  AnimationCheckStage=1;
+ }
+ else if(AnimationCheckStage==1 && AnimationCheckElapsed>=7.f)
+ {
+  FDamageEvent Event;
+  for(const auto& Zerg:AnimationCheckZerg)
+  {
+   if(Zerg.IsValid()) UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_SAMPLE enemy=%d state=%s events=%d hp=%.1f"),Zerg->GetSpecies(),*Zerg->GetAnimationState().ToString(),Zerg->GetAttackEventCount(),Zerg->GetHealth());
+   if(!Check(Zerg.IsValid() && Zerg->GetAttackEventCount()>0 && ObservedAnimationAttacks.Contains(Zerg.Get()),TEXT("each enemy species must emit an attack event after animation windup"))) return;
+   Zerg->TakeDamage(10000.f,Event,nullptr,this);
+   if(!Check(Zerg->IsDying() && Zerg->GetCurrentAnimation() && Zerg->GetCurrentAnimation()->GetSkeleton()==Zerg->GetMesh()->GetSkeletalMeshAsset()->GetSkeleton(),TEXT("enemy death clip must match the displayed death skeleton"))) return;
+  }
+  for(const auto& Ally:AnimationCheckAllies)
+  {
+   if(Ally.IsValid()) UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_SAMPLE ally=%s state=%s events=%d hp=%.1f"),*Ally->GetClass()->GetName(),*Ally->GetAnimationState().ToString(),Ally->GetAttackEventCount(),Ally->GetHealth());
+   if(!Check(Ally.IsValid() && Ally->GetAttackEventCount()>0 && ObservedAnimationAttacks.Contains(Ally.Get()),TEXT("both allied weapon types must emit an attack event"))) return;
+   Ally->TakeDamage(10000.f,Event,nullptr,UGameplayStatics::GetPlayerPawn(this,0));
+   if(!Check(Ally->IsDying() && Ally->GetCurrentAnimation() && Ally->GetCurrentAnimation()->GetSkeleton()==Ally->GetMesh()->GetSkeletalMeshAsset()->GetSkeleton(),TEXT("ally death clip must match its displayed skeleton"))) return;
+  }
+  for(const auto& Dummy:AnimationCheckDummies)
+  {
+   ASCFirebat* Ally=Cast<ASCFirebat>(Dummy.Get()); ASCZergling* Zerg=Cast<ASCZergling>(Dummy.Get());
+   if(!Check((Ally && Ally->GetHealth()<Ally->GetMaxHealth()) || (Zerg && Zerg->GetHealth()<Zerg->GetMaxHealth()),TEXT("every combat pair must deliver damage during its animated attack"))) return;
+   Dummy->Destroy();
+  }
+  AnimationCheckStage=2;
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_ATTACKS_OK types=5"));
+ }
+ else if(AnimationCheckStage==2 && AnimationCheckElapsed>=14.f)
+ {
+  for(const auto& Zerg:AnimationCheckZerg) if(!Check(Zerg.IsValid() && !Zerg->IsActorTickEnabled() && !Zerg->GetActorEnableCollision(),TEXT("enemy original death must finish and freeze"))) return;
+  for(const auto& Ally:AnimationCheckAllies) if(!Check(Ally.IsValid() && !Ally->IsActorTickEnabled() && !Ally->GetActorEnableCollision(),TEXT("ally original death must finish and freeze"))) return;
+  AnimationCheckStage=3;
+  UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_COMBAT_PASS"));
  }
 #endif
 }
@@ -530,6 +693,47 @@ void ASCPOVGameMode::TickCaptureTour(float DeltaSeconds)
   FScreenshotRequest::RequestScreenshot(Filename,true,false);
   UE_LOG(LogTemp,Display,TEXT("SCPOV_TOUR_CAPTURE %s"),*Filename);
  };
+ if(FParse::Param(FCommandLine::Get(),TEXT("SCPOVEvacCapture")))
+ {
+  if(CaptureTourStage==0 && CaptureTourElapsed>=1.f) { View(1100,-1400,8,52); ++CaptureTourStage; }
+  else if(CaptureTourStage==1 && RoundState==1) { Capture(TEXT("animation_medivac_landed.png")); CaptureTourElapsed=0; ++CaptureTourStage; }
+  else if(CaptureTourStage==2 && CaptureTourElapsed>=1.f) { Marine->SetActorLocation(GetExtractionLocation()); ++CaptureTourStage; }
+  else if(CaptureTourStage==3 && RoundState==2) { View(1100,-1400,8,52); CaptureTourElapsed=0; ++CaptureTourStage; }
+  else if(CaptureTourStage==4 && CaptureTourElapsed>=.8f) { Capture(TEXT("animation_medivac_takeoff.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==5 && CaptureTourElapsed>=3.f) { Capture(TEXT("animation_medivac_departure.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==6 && CaptureTourElapsed>=4.f) { bCaptureTour=false; UE_LOG(LogTemp,Display,TEXT("SCPOV_EVAC_CAPTURE_COMPLETE")); FPlatformMisc::RequestExitWithStatus(false,0); }
+  if(CaptureTourElapsed>45.f) { UE_LOG(LogTemp,Error,TEXT("SCPOV_EVAC_CAPTURE_TIMEOUT")); FPlatformMisc::RequestExitWithStatus(false,1); }
+  return;
+ }
+ if(FParse::Param(FCommandLine::Get(),TEXT("SCPOVAnimationCapture")))
+ {
+  if(CaptureTourStage==0 && CaptureTourElapsed>=1.f)
+  {
+   View(1000,-1400,-10,140);
+   FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+   const FVector2D Points[]={FVector2D(150,-400),FVector2D(450,-150),FVector2D(1000,450)};
+   for(int32 I=0;I<3;++I)
+   {
+    const float X=Points[I].X,Y=Points[I].Y;
+    auto* Z=GetWorld()->SpawnActor<ASCZergling>(ASCZergling::StaticClass(),FVector(X,Y,ASCPOVTerrain::HeightAt(X,Y)+110.f),FRotator::ZeroRotator,Params);
+    if(Z) Z->SetSpecies(I);
+   }
+   ++CaptureTourStage;
+  }
+  else if(CaptureTourStage==1 && CaptureTourElapsed>=2.1f) { Capture(TEXT("animation_emergence.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==2 && CaptureTourElapsed>=4.f) { Capture(TEXT("animation_attacks.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==3 && CaptureTourElapsed>=4.5f)
+  {
+   FDamageEvent Event;
+   for(TActorIterator<ASCZergling> It(GetWorld());It;++It) It->TakeDamage(10000.f,Event,PC,Marine);
+   for(TActorIterator<ASCFirebat> It(GetWorld());It;++It) It->TakeDamage(10000.f,Event,PC,Marine);
+   ++CaptureTourStage;
+  }
+  else if(CaptureTourStage==4 && CaptureTourElapsed>=5.2f) { Capture(TEXT("animation_deaths.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==5 && CaptureTourElapsed>=11.f) { Capture(TEXT("animation_corpses.png")); ++CaptureTourStage; }
+  else if(CaptureTourStage==6 && CaptureTourElapsed>=12.f) { bCaptureTour=false; UE_LOG(LogTemp,Display,TEXT("SCPOV_ANIMATION_CAPTURE_COMPLETE")); FPlatformMisc::RequestExitWithStatus(false,0); }
+  return;
+ }
  if(FParse::Param(FCommandLine::Get(),TEXT("SCPOVCombatCapture")))
  {
   if(CaptureTourStage==0 && CaptureTourElapsed>=1.f)

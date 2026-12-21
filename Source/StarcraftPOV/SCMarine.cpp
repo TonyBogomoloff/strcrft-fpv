@@ -31,6 +31,7 @@ ASCMarine::ASCMarine()
 {
  PrimaryActorTick.bCanEverTick = true;
  GetCapsuleComponent()->InitCapsuleSize(40.f, 92.f);
+ GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
  GetCharacterMovement()->MaxWalkSpeed = 420.f;
  GetCharacterMovement()->JumpZVelocity = 440.f;
  GetCharacterMovement()->AirControl = .3f;
@@ -138,7 +139,7 @@ void ASCMarine::BeginPlay()
   const float Scale=184.f/FMath::Max(1.f,2.f*Bounds.BoxExtent.Z);
   GetMesh()->SetSkeletalMesh(Body);
   GetMesh()->SetRelativeScale3D(FVector(Scale));
-  GetMesh()->SetRelativeRotation(FRotator::ZeroRotator);
+  GetMesh()->SetRelativeRotation(FRotator(0,-90,0));
   GetMesh()->SetRelativeLocation(FVector(-Bounds.Origin.X*Scale,-Bounds.Origin.Y*Scale,-92.f-(Bounds.Origin.Z-Bounds.BoxExtent.Z)*Scale));
   GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
   BodyIdle=LoadObject<UAnimSequence>(nullptr,TEXT("/Game/Imported/SC2/Marine/Stand.Stand"));
@@ -148,6 +149,7 @@ void ASCMarine::BeginPlay()
  }
  GetMesh()->SetHiddenInGame(true);
  TacticalCamera->Deactivate();
+ InitializeUnits();
 }
 void ASCMarine::Tick(float Dt)
 {
@@ -177,7 +179,7 @@ void ASCMarine::Tick(float Dt)
  if(bReloading)
  {
   ReloadViewTime+=Dt;
-  const float Progress=FMath::Clamp(ReloadViewTime/1.65f,0.f,1.f);
+  const float Progress=FMath::Clamp(ReloadViewTime/GetReloadDuration(),0.f,1.f);
   const float Pose=FMath::Sin(Progress*PI);
   Offset+=FVector(-7,-5,-9)*Pose;
   Rotation+=FRotator(-25,-14,-32)*Pose;
@@ -211,7 +213,10 @@ void ASCMarine::Tick(float Dt)
  AttackPoseTime=FMath::Max(0.f,AttackPoseTime-Dt);
  UAnimSequence* Clip=bDead?BodyDeath.Get():AttackPoseTime>0.f?BodyAttack.Get():Speed>10.f?BodyWalk.Get():BodyIdle.Get();
  if(Clip && Clip!=BodyCurrent) { BodyCurrent=Clip; GetMesh()->PlayAnimation(Clip,!bDead); }
+ TickUnits(Dt);
  TickCameraChecks(Dt);
+ TickUnitChecks(Dt);
+ TickUnitCapture(Dt);
 }
 bool ASCMarine::CanAct() const
 {
@@ -234,19 +239,27 @@ void ASCMarine::SetupPlayerInputComponent(UInputComponent* Input)
  Input->BindAction("Reload", IE_Pressed, this, &ASCMarine::Reload);
  Input->BindAction("CameraZoomIn", IE_Pressed, this, &ASCMarine::ZoomIn);
  Input->BindAction("CameraZoomOut", IE_Pressed, this, &ASCMarine::ZoomOut);
+ Input->BindAction("SelectMarine", IE_Pressed, this, &ASCMarine::SelectMarine);
+ Input->BindAction("SelectFirebat", IE_Pressed, this, &ASCMarine::SelectFirebat);
+ Input->BindAction("SelectTank", IE_Pressed, this, &ASCMarine::SelectTank);
  Input->BindAction("ToggleCamera", IE_Pressed, this, &ASCMarine::ToggleCamera);
  Input->BindAction("Stim", IE_Pressed, this, &ASCMarine::ActivateStim);
 }
-void ASCMarine::Forward(float Value) { if (CanAct()) AddMovementInput(bTopDown?FVector::ForwardVector:GetActorForwardVector(), Value); }
-void ASCMarine::Right(float Value) { if (CanAct()) AddMovementInput(bTopDown?FVector::RightVector:GetActorRightVector(), Value); }
+void ASCMarine::Forward(float Value) { if (CanAct()) AddMovementInput(bTopDown && UnitType!=2?FVector::ForwardVector:GetActorForwardVector(), Value); }
+void ASCMarine::Right(float Value)
+{
+ if(!CanAct()) return;
+ if(UnitType==2) { HullTurnInput=Value; return; }
+ AddMovementInput(bTopDown?FVector::RightVector:GetActorRightVector(), Value);
+}
 void ASCMarine::Turn(float Value) { if (!bDead) AddControllerYawInput(Value); }
 void ASCMarine::Look(float Value) { if (!bDead && !bTopDown) AddControllerPitchInput(Value); }
-void ASCMarine::StartJump() { if (CanAct()) Jump(); }
-void ASCMarine::StartSprint() { if (CanAct()) { bSprinting = true; UpdateMovementSpeed(); } }
+void ASCMarine::StartJump() { if (CanAct() && UnitType!=2) Jump(); }
+void ASCMarine::StartSprint() { if (CanAct() && UnitType!=2) { bSprinting = true; UpdateMovementSpeed(); } }
 void ASCMarine::StopSprint() { bSprinting = false; UpdateMovementSpeed(); }
 void ASCMarine::UpdateMovementSpeed()
 {
- GetCharacterMovement()->MaxWalkSpeed = (bSprinting ? 650.f : 420.f) * (bStimActive ? 1.5f : 1.f);
+ GetCharacterMovement()->MaxWalkSpeed = (UnitType==2?330.f:UnitType==1?(bSprinting?450.f:300.f):(bSprinting?650.f:420.f)) * (bStimActive ? 1.5f : 1.f);
 }
 float ASCMarine::GetStimTimeRemaining() const
 {
@@ -259,11 +272,11 @@ float ASCMarine::GetStimCooldownRemaining() const
 void ASCMarine::RefreshFireRate()
 {
  if (GetWorldTimerManager().IsTimerActive(FireTimer))
-  GetWorldTimerManager().SetTimer(FireTimer, this, &ASCMarine::Fire, bStimActive ? .08f : .12f, true);
+  GetWorldTimerManager().SetTimer(FireTimer, this, &ASCMarine::Fire, GetFireInterval(), true);
 }
 void ASCMarine::ActivateStim()
 {
- if (!CanAct() || bStimActive || Health <= 10.f || GetStimCooldownRemaining() > 0.f) return;
+ if (UnitType==2 || !CanAct() || bStimActive || Health <= 10.f || GetStimCooldownRemaining() > 0.f) return;
  Health -= 10.f;
  bStimActive = true;
  StimViewTime=.65f;
@@ -285,7 +298,7 @@ void ASCMarine::StartFire()
 {
  if (!CanAct() || GetWorldTimerManager().IsTimerActive(FireTimer)) return;
  Fire();
- GetWorldTimerManager().SetTimer(FireTimer, this, &ASCMarine::Fire, bStimActive ? .08f : .12f, true);
+ GetWorldTimerManager().SetTimer(FireTimer, this, &ASCMarine::Fire, GetFireInterval(), true);
 }
 void ASCMarine::StopFire() { GetWorldTimerManager().ClearTimer(FireTimer); }
 void ASCMarine::Fire()
@@ -298,6 +311,8 @@ void ASCMarine::Fire()
  AttackPoseTime=.18f;
  FVector Start,Direction;
  GetShot(Start,Direction);
+ if(UnitType==1) { FireFlames(Start,Direction); return; }
+ if(UnitType==2) { FireCannon(Start,Direction); Reload(); return; }
  const FVector End = Start + Direction * 12000.f;
  FHitResult Hit;
  FCollisionQueryParams Params(SCENE_QUERY_STAT(MarineFire), true, this);
@@ -315,17 +330,17 @@ void ASCMarine::Fire()
 }
 void ASCMarine::Reload()
 {
- if (!CanAct() || bReloading || Ammo >= 30 || ReserveAmmo <= 0) return;
+ if (!CanAct() || bReloading || Ammo >= GetMagazineSize() || ReserveAmmo <= 0) return;
  bReloading = true;
  ReloadViewTime=0.f;
  ViewAnimationState=TEXT("Reload");
- GetWorldTimerManager().SetTimer(ReloadTimer, this, &ASCMarine::FinishReload, 1.65f, false);
+ GetWorldTimerManager().SetTimer(ReloadTimer, this, &ASCMarine::FinishReload, GetReloadDuration(), false);
 }
 void ASCMarine::FinishReload()
 {
  if (CanAct())
  {
-  const int32 Count = FMath::Min(30 - Ammo, ReserveAmmo);
+  const int32 Count = FMath::Min(GetMagazineSize() - Ammo, ReserveAmmo);
   Ammo += Count;
   ReserveAmmo -= Count;
  }
@@ -377,8 +392,7 @@ void ASCMarine::ToggleCamera()
  else Rotation.Pitch=SavedPitch;
  Controller->SetControlRotation(Rotation);
  // HiddenInGame preserves each imported/fallback part's individual visibility.
- Camera->SetHiddenInGame(bTopDown,true);
- GetMesh()->SetHiddenInGame(!bTopDown);
+ UpdateUnitVisibility();
  Camera->Deactivate(); TacticalCamera->Activate();
  UE_LOG(LogTemp,Display,TEXT("SCPOV_CAMERA %s"),bTopDown?TEXT("TOP_DOWN"):TEXT("FIRST_PERSON"));
 }
@@ -386,7 +400,7 @@ void ASCMarine::GetShot(FVector& Start,FVector& Direction) const
 {
  Start=Camera->GetComponentLocation(); Direction=Camera->GetForwardVector();
  if(!bTopDown) return;
- Start=GetActorLocation()+FVector(0,0,28);
+ Start=GetActorLocation()+FVector(0,0,UnitType==2?-25.f:28.f);
  Direction=FRotator(0,GetControlRotation().Yaw,0).Vector();
  float Nearest=12000.f;
  // Only correct elevation: the horizontal ray must intersect the target capsule.

@@ -23,11 +23,11 @@ void ASCCombatFX::Emit(UWorld* World,const FVector& Position,const FVector& Dire
  if(Base)
  {
   auto* M=UMaterialInstanceDynamic::Create(Base,FX);
-  M->SetVectorParameterValue(TEXT("Tint"),Kind==1?FLinearColor(1,.24,.012):(Kind==2 || Kind==4)?FLinearColor(.12,1,.008):Kind==3?FLinearColor(1,.65,.1):FLinearColor(.22,.012,.09));
-  M->SetScalarParameterValue(TEXT("Glow"),Kind==1?7.f:(Kind==2 || Kind==4)?2.f:Kind==3?8.f:0.f);
+  M->SetVectorParameterValue(TEXT("Tint"),Kind==1?FLinearColor(1,.24,.012):(Kind==2 || Kind==4)?FLinearColor(.12,1,.008):(Kind==3 || Kind==5)?FLinearColor(1,.65,.1):FLinearColor(.22,.012,.09));
+  M->SetScalarParameterValue(TEXT("Glow"),Kind==1?7.f:(Kind==2 || Kind==4)?2.f:(Kind==3 || Kind==5)?8.f:0.f);
   FX->Particles->SetMaterial(0,M);
  }
- const int Count=Kind==4?3:Kind==1?12:Kind==3?5:14;
+ const int Count=Kind==5?30:Kind==4?3:Kind==1?12:Kind==3?5:14;
  for(int i=0;i<Count;++i)
  {
   FDrop D;
@@ -35,6 +35,7 @@ void ASCCombatFX::Emit(UWorld* World,const FVector& Position,const FVector& Dire
   D.Velocity=Direction.GetSafeNormal()*FMath::FRandRange(Kind==1?650.f:80.f,Kind==1?1050.f:230.f)+FMath::VRand()* (Kind==1?85.f:100.f);
   D.Size=Kind==1?FMath::FRandRange(10.f,23.f):Kind==3?3.f:FMath::FRandRange(1.3f,3.8f);
   D.Life=Kind==1?FMath::FRandRange(.4f,.62f):Kind==3?.07f:FMath::FRandRange(.25f,.65f);
+  if(Kind==5) { D.Velocity=FMath::VRand()*FMath::FRandRange(120.f,500.f)+Direction*150.f; D.Size=FMath::FRandRange(6.f,18.f); D.Life=FMath::FRandRange(.3f,.7f); }
   if(Kind==4) { D.Life=.18f; D.Velocity*=.08f; D.Size=FMath::FRandRange(2.f,5.f); }
   FX->Drops.Add(D);
   FX->Particles->AddInstance(FTransform(FQuat::Identity,D.Position,FVector(D.Size/50.f)));

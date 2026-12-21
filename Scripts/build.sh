@@ -24,4 +24,7 @@ SC2_GATE_REFRESH=1 "$ROOT/tools/blender-3.6.23-linux-x64/blender" -b -t 2 --pyth
 "$ENGINE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PROJECT" -run=pythonscript -script="$ROOT/project/Scripts/import_sky.py" -unattended -AllowCommandletRendering -RenderOffscreen -vulkan -sm5 -nosound -NoSplash
 "$ENGINE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PROJECT" -run=pythonscript -script="$ROOT/project/Scripts/create_combat_material.py" -unattended -AllowCommandletRendering -RenderOffscreen -vulkan -sm5 -nosound -NoSplash
 "$ENGINE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PROJECT" -run=pythonscript -script="$ROOT/project/Scripts/create_jet.py" -unattended -AllowCommandletRendering -RenderOffscreen -vulkan -sm5 -nosound -NoSplash
+"$ROOT/tools/blender-3.6.23-linux-x64/blender" -b -t 2 --python-exit-code 1 -P "$ROOT/project/Tools/SC2/export_playable_tank.py"
+python3 "$ROOT/project/Tools/SC2/convert_tank_textures.py"
+"$ENGINE/Engine/Binaries/Linux/UnrealEditor-Cmd" "$PROJECT" -run=pythonscript -script="$ROOT/project/Scripts/import_playable_tank.py" -unattended -AllowCommandletRendering -RenderOffscreen -vulkan -sm5 -nosound -NoSplash
 "$ENGINE/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun -project="$PROJECT" -nop4 -platform=Linux -clientconfig=Development -build -cook -stage -pak -archive -archivedirectory="$ROOT/builds" -unattended -utf8output -ubtargs="-MaxParallelActions=2 -NoUBA"

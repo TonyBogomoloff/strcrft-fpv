@@ -256,6 +256,8 @@ void ASCZergling::Tick(float DeltaSeconds)
  AttackCooldown -= DeltaSeconds;
  LeapCooldown -= DeltaSeconds;
  FVector Delta = Target->GetActorLocation()-GetActorLocation();
+ const ACharacter* TargetCharacter=Cast<ACharacter>(Target);
+ const float ExtraReach=TargetCharacter?FMath::Max(0.f,TargetCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius()-40.f):0.f;
  const float Distance = Delta.Size2D();
  const float VerticalGap = FMath::Abs(Delta.Z);
  Delta.Z=0;
@@ -276,7 +278,7 @@ void ASCZergling::Tick(float DeltaSeconds)
  FCollisionQueryParams SightParams(SCENE_QUERY_STAT(ZergSight),false,this);
  const bool Blocked=GetWorld()->LineTraceSingleByChannel(Sight,GetActorLocation(),Target->GetActorLocation(),ECC_Visibility,SightParams);
  const bool CanSee=!Blocked || Sight.GetActor()==Target;
- const float StopDistance = Species==1 && CanSee ? 850.f : Species==2 ? 195.f : 78.f;
+ const float StopDistance = (Species==1 && CanSee ? 850.f : Species==2 ? 195.f : 78.f)+ExtraReach;
  if(Distance>StopDistance)
  {
   if(ClearDistance(Direction)<160.f)
@@ -330,13 +332,13 @@ void ASCZergling::Tick(float DeltaSeconds)
       Spine->Velocity=(Victim->GetActorLocation()-Origin).GetSafeNormal()*1000.f;
      ASCCombatFX::Emit(GetWorld(),Origin,ToVictim,2);
     }
-    else if(ToVictim.Size2D()<(Species==2?270.f:130.f) && FMath::Abs(ToVictim.Z)<200.f)
+    else if(ToVictim.Size2D()<(Species==2?270.f:130.f)+ExtraReach && FMath::Abs(ToVictim.Z)<200.f+ExtraReach)
      UGameplayStatics::ApplyDamage(Victim,Species==2?30.f:9.f,GetController(),this,nullptr);
    }
    AttackTarget.Reset();
   }
  }
- else if(AttackVisualTime<=0.f && AttackCooldown<=0.f && CanSee && VerticalGap<240.f && Distance<(Species==1?1400.f:Species==2?260.f:115.f))
+ else if(AttackVisualTime<=0.f && AttackCooldown<=0.f && CanSee && VerticalGap<240.f+ExtraReach && Distance<(Species==1?1400.f:Species==2?260.f:115.f)+ExtraReach)
  {
   AttackTarget=Target;
   UAnimSequence* Clip=AttackVariants.Num()?AttackVariants[AttackVariantIndex++%AttackVariants.Num()].Get():AttackAnimation.Get();

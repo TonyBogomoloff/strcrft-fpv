@@ -75,27 +75,30 @@ void ASCPOVHUD::DrawHUD()
  const float SquadX=W-Margin-250.f*UI;
  DrawRect(Panel,SquadX,Margin,250.f*UI,65.f*UI);
  Label(FString::Printf(TEXT("ALLIES  %d / 3"),Allies),SquadX+14.f*UI,Margin+10.f*UI,White,18.f);
- Label(TEXT("BUNKER // WEST"),SquadX+14.f*UI,Margin+38.f*UI,Muted,15.f);
+ Label(Marine?Marine->GetUnitLabel():TEXT("BUNKER // WEST"),SquadX+14.f*UI,Margin+38.f*UI,Muted,15.f);
  if(Marine)
  {
   const float BottomY=H-140.f*UI;
   DrawRect(Panel,Margin,BottomY,300.f*UI,95.f*UI);
-  const FLinearColor HealthColor=Marine->GetHealth()<30.f?FLinearColor(1,.25f,.18f):Cyan;
+  const FLinearColor HealthColor=Marine->GetHealth()<Marine->GetMaxHealth()*.3f?FLinearColor(1,.25f,.18f):Cyan;
   Label(FString::Printf(TEXT("HEALTH  %03d"),FMath::RoundToInt(Marine->GetHealth())),Margin+15.f*UI,BottomY+10.f*UI,HealthColor,21.f);
   DrawRect(FLinearColor(.12f,.16f,.19f,1.f),Margin+15.f*UI,BottomY+40.f*UI,270.f*UI,5.f*UI);
-  DrawRect(HealthColor,Margin+15.f*UI,BottomY+40.f*UI,270.f*UI*FMath::Clamp(Marine->GetHealth()/100.f,0.f,1.f),5.f*UI);
-  Label(Marine->IsReloading()?TEXT("AMMO  RELOADING..."):FString::Printf(TEXT("AMMO  %02d / %03d"),Marine->GetAmmo(),Marine->GetReserveAmmo()),Margin+15.f*UI,BottomY+58.f*UI,White,22.f);
+  DrawRect(HealthColor,Margin+15.f*UI,BottomY+40.f*UI,270.f*UI*FMath::Clamp(Marine->GetHealth()/Marine->GetMaxHealth(),0.f,1.f),5.f*UI);
+  Label(Marine->IsReloading()?TEXT("AMMO  RELOADING..."):FString::Printf(TEXT("%s  %02d / %03d"),Marine->GetUnitType()==1?TEXT("FUEL"):Marine->GetUnitType()==2?TEXT("SHELLS"):TEXT("AMMO"),Marine->GetAmmo(),Marine->GetReserveAmmo()),Margin+15.f*UI,BottomY+58.f*UI,White,22.f);
   const float StimX=Margin+314.f*UI;
   DrawRect(Panel,StimX,BottomY,270.f*UI,95.f*UI);
   const float Stim=Marine->GetStimTimeRemaining(), Cooldown=Marine->GetStimCooldownRemaining();
-  const FString StimText=Stim>0?FString::Printf(TEXT("STIM ACTIVE  %.1fs"),Stim):Cooldown>0?FString::Printf(TEXT("STIM COOLDOWN  %.0fs"),Cooldown):TEXT("[F] STIM READY");
+  const FString StimText=Marine->GetUnitType()==2?(Marine->IsReloading()?TEXT("CANNON LOADING"):TEXT("CANNON READY")):Stim>0?FString::Printf(TEXT("STIM ACTIVE  %.1fs"),Stim):Cooldown>0?FString::Printf(TEXT("STIM COOLDOWN  %.0fs"),Cooldown):TEXT("[F] STIM READY");
   Label(StimText,StimX+15.f*UI,BottomY+12.f*UI,Stim>0?FLinearColor(1,.58f,.12f):Cyan,19.f);
-  Label(Stim>0?TEXT("SPEED + FIRE RATE BOOST"):TEXT("8s BOOST  /  COST 10 HP"),StimX+15.f*UI,BottomY+57.f*UI,Muted,15.f);
+  Label(Marine->GetUnitType()==2?TEXT("MOUSE AIMS TURRET"):Stim>0?TEXT("SPEED + FIRE RATE BOOST"):TEXT("8s BOOST  /  COST 10 HP"),StimX+15.f*UI,BottomY+57.f*UI,Muted,15.f);
  }
  // Dedicated footer is below both status panels, with a safe bottom margin.
  const float FooterY=H-32.f*UI;
  DrawRect(FLinearColor(.01f,.018f,.025f,.75f),Margin,FooterY-3.f*UI,W-Margin*2.f,28.f*UI);
- CenterLabel(TEXT("WASD MOVE   MOUSE FIRE   R RELOAD   F STIM   SHIFT SPRINT   SPACE JUMP   V CAMERA"),FooterY,Muted,14.f);
+ CenterLabel(Marine && Marine->GetUnitType()==2?TEXT("W/S DRIVE   A/D HULL   MOUSE TURRET   LMB FIRE   R LOAD   V CAMERA   WHEEL ZOOM"):
+  TEXT("WASD MOVE   LMB FIRE   R RELOAD   F STIM   SHIFT RUN   SPACE JUMP   V CAMERA   WHEEL ZOOM"),FooterY,Muted,14.f);
+ CenterLabel(TEXT("[1] MARINE     [2] FIREBAT     [3] SIEGE TANK"),H-170.f*UI,Cyan,17.f);
+ if(Marine && Marine->HasUnitSwitchWarning()) CenterLabel(TEXT("NOT ENOUGH ROOM TO CHANGE UNIT"),H*.3f,FLinearColor(1,.55,.15),20.f);
  if(GM->IsRoundActive())
  {
   FVector2D Aim(W/2,H/2);
@@ -118,7 +121,7 @@ void ASCPOVHUD::DrawHUD()
  else
  {
   DrawRect(FLinearColor(.015f,.02f,.03f,.92f),0,H*.34f,W,H*.32f);
-  CenterLabel(GM->GetRoundState()==2?TEXT("EXTRACTION COMPLETE"):TEXT("MARINE DOWN"),H*.39f,GM->GetRoundState()==2?Cyan:FLinearColor(1,.25f,.2f),34.f);
+  CenterLabel(GM->GetRoundState()==2?TEXT("EXTRACTION COMPLETE"):TEXT("UNIT DOWN"),H*.39f,GM->GetRoundState()==2?Cyan:FLinearColor(1,.25f,.2f),34.f);
   CenterLabel(FString::Printf(TEXT("%d HOSTILES ELIMINATED"),GM->GetKills()),H*.48f,White,22.f);
   CenterLabel(TEXT("PRESS ENTER TO REDEPLOY"),H*.56f,Cyan,20.f);
  }

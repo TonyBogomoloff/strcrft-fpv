@@ -151,7 +151,7 @@ void ASCPOVGameMode::BuildOutpost()
  FActorSpawnParameters AllyParams;
  AllyParams.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
  GetWorld()->SpawnActor<ASCFirebat>(ASCFirebat::StaticClass(),FVector(-100,-620,100),FRotator(0,-25,0),AllyParams);
- GetWorld()->SpawnActor<ASCRifleAlly>(ASCRifleAlly::StaticClass(),FVector(150,0,140),FRotator::ZeroRotator,AllyParams);
+ GetWorld()->SpawnActor<ASCRifleAlly>(ASCRifleAlly::StaticClass(),FVector(150,310,140),FRotator::ZeroRotator,AllyParams);
  GetWorld()->SpawnActor<ASCFirebat>(ASCFirebat::StaticClass(),FVector(-100,620,100),FRotator(0,25,0),AllyParams);
  // Scattered perimeter rocks and a landing pad on the east side.
  FRandomStream Random(1701);
@@ -465,6 +465,13 @@ void ASCPOVGameMode::TickSmokeChecks(float DeltaSeconds)
   const int32 BeforeKills=Kills;
   const int32 BeforeMarineKills=Marine->GetKills();
   FDamageEvent DamageEvent;
+  for(TActorIterator<ASCFirebat> Ally(GetWorld());Ally;++Ally)
+  {
+   if(!Check(Ally->GetCapsuleComponent()->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Block,TEXT("ally must block shots"))) return;
+   if(!Check(Ally->TakeDamage(25,DamageEvent,Marine->GetController(),Marine)==25 && Ally->TakeDamage(9,DamageEvent,nullptr,Target)==9,TEXT("player and creature damage"))) return;
+   Ally->TakeDamage(1000,DamageEvent,nullptr,Ally->IsA<ASCRifleAlly>()?static_cast<AActor*>(Target):static_cast<AActor*>(Marine));
+   if(!Check(Ally->GetHealth()==0 && !Ally->GetActorEnableCollision() && Kills==BeforeKills,TEXT("ally death must not score"))) return;
+  }
   Target->TakeDamage(1000.f,DamageEvent,Marine->GetController(),Marine);
   if(!Check(Kills==BeforeKills+1 && Marine->GetKills()==BeforeMarineKills+1,TEXT("lethal damage must award exactly one kill"))) return;
   if(!Check(IsValid(Target) && Target->GetHealth()==0.f && !Target->GetActorEnableCollision(),TEXT("corpse must remain without blocking collision"))) return;

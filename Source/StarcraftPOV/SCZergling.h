@@ -12,6 +12,7 @@ public:
  virtual float TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer) override;
  void SetSpecies(int32 Value);
  int32 GetSpecies() const { return Species; }
+ float GetMaxHealth() const { return Species==2?600.f:Species==1?110.f:75.f; }
  float GetHealth() const { return Health; }
 protected:
  virtual void BeginPlay() override;

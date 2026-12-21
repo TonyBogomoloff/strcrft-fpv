@@ -12,6 +12,7 @@ public:
  ASCFirebat();
  virtual void Tick(float DeltaSeconds) override;
  virtual float TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer) override;
+ float GetMaxHealth() const { return Rifle?125.f:240.f; }
  float GetHealth() const { return Health; }
 protected:
  bool Rifle=false;

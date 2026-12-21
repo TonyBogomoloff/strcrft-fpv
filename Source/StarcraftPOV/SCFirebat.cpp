@@ -1,4 +1,5 @@
 #include "SCFirebat.h"
+#include "SCMarine.h"
 #include "ProceduralMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "SCCombatFX.h"
@@ -22,6 +23,7 @@
 ASCFirebat::ASCFirebat()
 {
  PrimaryActorTick.bCanEverTick=true;
+ GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
  GetCapsuleComponent()->InitCapsuleSize(48.f,96.f);
  GetCharacterMovement()->MaxWalkSpeed=0.f;
  bUseControllerRotationYaw=false;
@@ -179,7 +181,7 @@ void ASCFirebat::Tick(float DeltaSeconds)
 float ASCFirebat::TakeDamage(float Damage, FDamageEvent const& Event, AController* Instigator, AActor* Causer)
 {
  ASCPOVGameMode* GM=Cast<ASCPOVGameMode>(UGameplayStatics::GetGameMode(this));
- if(Health<=0 || Damage<=0 || !GM || !GM->IsRoundActive() || !Causer || !Causer->IsA<ASCZergling>()) return 0;
+ if(Health<=0 || Damage<=0 || !GM || !GM->IsRoundActive() || !Causer || (!Causer->IsA<ASCZergling>() && !Causer->IsA<ASCMarine>())) return 0;
  const float Applied=FMath::Min(Health,Damage);
  Health-=Applied;
  if(Health<=0)

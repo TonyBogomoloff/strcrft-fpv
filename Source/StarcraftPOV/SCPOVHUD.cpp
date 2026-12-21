@@ -2,6 +2,8 @@
 #include "SCPOVGameMode.h"
 #include "SCMarine.h"
 #include "SCFirebat.h"
+#include "SCZergling.h"
+#include "Components/CapsuleComponent.h"
 #include "EngineUtils.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -36,6 +38,31 @@ void ASCPOVHUD::DrawHUD()
   GetTextSize(Text,TextW,TextH,Font,FontScale(Pixels));
   Label(Text,(W-TextW)*.5f,Y,Color,Pixels);
  };
+ FVector Eye;
+ FRotator View;
+ PlayerOwner->GetPlayerViewPoint(Eye,View);
+ auto UnitBar=[&](auto* Unit,float Height)
+ {
+  if(Unit->GetHealth()<=0) return;
+  const FVector Pos=Unit->GetActorLocation();
+  const FVector Top=Pos+FVector(0,0,Height-Unit->GetCapsuleComponent()->GetScaledCapsuleHalfHeight()+18);
+  FVector2D Screen;
+  if(!PlayerOwner->ProjectWorldLocationToScreen(Top,Screen,true) ||
+     Screen.X<0 || Screen.X>W || Screen.Y<8 || Screen.Y>H) return;
+  FHitResult Hit;
+  FCollisionQueryParams Query(NAME_None,false,Marine);
+  if(GetWorld()->LineTraceSingleByChannel(Hit,Eye,Pos,ECC_Visibility,Query) && Hit.GetActor()!=Unit) return;
+  const float Width=FMath::Clamp(65000.f/float(FVector::Dist(Eye,Pos)),36.f,90.f)*UI;
+  const float X=Screen.X-Width*.5f,Y=Screen.Y-6*UI;
+  const float HP=Unit->GetHealth()/Unit->GetMaxHealth();
+  DrawRect(FLinearColor(.005,.012,.008,.94),X-1,Y-1,Width+2,6*UI+2);
+  DrawRect(FLinearColor(.03,.93,.12),X,Y,Width*HP,6*UI);
+  DrawRect(FLinearColor(.39,1,.46),X,Y,Width*HP,1.f);
+  for(int N=1;N<10;++N) DrawRect(FLinearColor(0,0,0,.8),X+Width*N/10,Y,1,6*UI);
+ };
+ for(TActorIterator<ASCZergling> It(GetWorld());It;++It)
+  UnitBar(*It,It->GetSpecies()==2?320.f:It->GetSpecies()==1?175.f:85.f);
+ for(TActorIterator<ASCFirebat> It(GetWorld());It;++It) UnitBar(*It,190.f);
  const int32 Seconds=FMath::Max(0,FMath::CeilToInt(GM->GetTimeRemaining()));
  DrawRect(Panel,Margin,Margin,440.f*UI,103.f*UI);
  DrawRect(Cyan,Margin,Margin,3.f*UI,103.f*UI);

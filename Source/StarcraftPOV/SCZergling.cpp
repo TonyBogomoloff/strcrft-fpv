@@ -65,7 +65,7 @@ void ASCZergling::BeginPlay()
 void ASCZergling::SetSpecies(int32 Value)
 {
  Species = FMath::Clamp(Value, 0, 2);
- Health = Species == 2 ? 600.f : Species == 1 ? 110.f : 75.f;
+ Health = GetMaxHealth();
  GetCharacterMovement()->MaxWalkSpeed = Species == 2 ? 210.f : Species == 1 ? 220.f : 300.f;
  const float OldHalf = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
  SetActorScale3D(Species == 2 ? FVector(2.8f) : Species == 1 ? FVector(1.05f,1.05f,1.9f) : FVector(1.f));
